@@ -16,6 +16,7 @@ import { VarianceScreen } from './screens/Variance';
 import { Board } from './screens/Board';
 import { Pnl } from './screens/Pnl';
 import { BudgetHome, CompanyBudget, DeptBudget } from './screens/Budget';
+import { BudgetExplore } from './screens/BudgetExplore';
 import { BudgetActuals, BudgetVariance, ComparePlans } from './screens/BudgetCycle';
 import { People } from './screens/People';
 import { Companies } from './screens/Companies';
@@ -97,7 +98,9 @@ export function App() {
         {state.me.role === 'contributor' ? (
           <Routes>
             <Route path="/budget" element={<BudgetHome />} />
-            <Route path="/budget/:cycle/:dept" element={<DeptBudget />} />
+            <Route path="/budget/:cycle/explore" element={<BudgetExplore />} />
+          <Route path="/reports/budget-explorer" element={<BudgetExplore />} />
+          <Route path="/budget/:cycle/:dept" element={<DeptBudget />} />
             <Route path="/account" element={<Account />} />
             <Route path="*" element={<Navigate to="/budget" replace />} />
           </Routes>
@@ -109,6 +112,8 @@ export function App() {
           <Route path="/budget/:cycle/variance" element={<BudgetVariance />} />
           <Route path="/reports/budget-vs-actual" element={<BudgetVariance />} />
           <Route path="/reports/compare" element={<ComparePlans />} />
+          <Route path="/budget/:cycle/explore" element={<BudgetExplore />} />
+          <Route path="/reports/budget-explorer" element={<BudgetExplore />} />
           <Route path="/budget/:cycle/:dept" element={<DeptBudget />} />
           <Route path="/people" element={<People />} />
           <Route path="/companies" element={<Companies />} />

@@ -44,7 +44,7 @@ export function MonthColumns({ months, revenue, costs, line, labels }: { months:
   const hi = niceMax(Math.max(1, ...revenue, ...costs, ...(line || []).map(Math.abs)));
   const lo = Math.min(0, ...(line || [0]));
   const y = (v: number) => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
-  const slot = (W - L - R) / Math.max(1, n), bw = Math.max(4, Math.min(18, slot / 3.2));
+  const slot = (W - L - R) / Math.max(1, n), bw = Math.max(Math.min(4, slot / 2 - 1), Math.min(18, slot / 3.2));
   const cx = (i: number) => L + slot * i + slot / 2;
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((k) => lo + (hi - lo) * k);
   const linePath = line ? line.map((v, i) => (i ? 'L' : 'M') + cx(i).toFixed(1) + ' ' + y(v).toFixed(1)).join(' ') : '';
@@ -62,7 +62,7 @@ export function MonthColumns({ months, revenue, costs, line, labels }: { months:
           <g key={m} className="an-bar">
             <rect className="r" style={{ ['--d' as any]: i * 35 + 'ms' }} x={cx(i) - bw - 1} y={y(Math.max(0, revenue[i]))} width={bw} height={Math.max(0, y(0) - y(Math.max(0, revenue[i])))} rx={3} fill="var(--rec)" opacity={hover === null || hover === i ? 1 : 0.45} />
             <rect className="r" style={{ ['--d' as any]: i * 35 + 60 + 'ms' }} x={cx(i) + 1} y={y(Math.max(0, costs[i]))} width={bw} height={Math.max(0, y(0) - y(Math.max(0, costs[i])))} rx={3} fill="var(--pay)" opacity={hover === null || hover === i ? 1 : 0.45} />
-            {(n <= 14 || i % 2 === 0) && <text x={cx(i)} y={H - 8} className="bc-ax" textAnchor="middle">{m}</text>}
+            {i % (n <= 14 ? 1 : n <= 28 ? 2 : Math.ceil(n / 12)) === 0 && <text x={cx(i)} y={H - 8} className="bc-ax" textAnchor="middle">{m}</text>}
             <rect x={cx(i) - slot / 2} y={T} width={slot} height={H - T - B} fill="transparent" onMouseEnter={() => setHover(i)} />
           </g>
         ))}

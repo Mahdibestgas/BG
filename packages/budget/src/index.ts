@@ -8,6 +8,8 @@ import { KIND_NAMES, KSA_HR_DEFAULTS, KSA_LPG, PACKS, type HrParams, type Item, 
 export * from './catalog';
 import { cleanPlan, cleanStudy, type DeptPlan, type Study } from './cycle';
 export * from './cycle';
+import type { CityDef } from './explore';
+export * from './explore';
 
 export class BudgetError extends Error {
   constructor(public code: string) { super(code); }
@@ -18,6 +20,7 @@ export interface Line {
   id: string;
   item: string;
   region: string;
+  branch?: string;                            // optional: a branch of that city
   desc: string;
   amounts: number[];
   note?: string;
@@ -30,6 +33,7 @@ export interface Position {
   title: string;
   forDept: string;          // the department the headcount works in
   region: string;
+  branch?: string;
   saudi: boolean;
   headcount: number;
   basic: number; housing: number; transport: number; other: number;   // monthly, per person
@@ -77,7 +81,7 @@ export function positionLines(p: Position, months: number, params: HrParams): Li
   const wage = p.basic + p.housing + p.transport + p.other;
   const gosiBase = Math.min(Math.max(p.basic + p.housing, params.gosiFloor), params.gosiCap);
   const eosbWage = p.basic + p.housing + p.transport;
-  const tag = (item: string, amounts: number[], desc: string): Line => ({ id: p.id + ':' + item, item, region: p.region, desc, amounts, posId: p.id });
+  const tag = (item: string, amounts: number[], desc: string): Line => ({ id: p.id + ':' + item, item, region: p.region, ...(p.branch ? { branch: p.branch } : {}), desc, amounts, posId: p.id });
   const label = `${p.title} × ${p.headcount}`;
   const out: Line[] = [
     tag('hr_salaries', each(wage), label),
@@ -99,7 +103,7 @@ export function positionLines(p: Position, months: number, params: HrParams): Li
   return out.filter((l) => l.amounts.some((x) => x !== 0));
 }
 
-export interface CleanCtx { pack: Pack; dept: string; months: number; regions: string[]; params: HrParams }
+export interface CleanCtx { pack: Pack; dept: string; months: number; regions: string[]; branches?: Record<string, string[]>; params: HrParams }
 
 /**
  * Checks and normalises what a department sends. Lines must use the department's own items and the
@@ -115,6 +119,13 @@ export function cleanSubmission(input: unknown, c: CleanCtx): SubmissionBody {
   if (rawPos.length && c.dept !== 'hr') throw new BudgetError('positions_hr_only');
   // 'company' is a line for the whole company, not one city
   const regionOk = (r: string, at: string) => { if (r !== 'company' && !c.regions.includes(r)) throw new BudgetError('unknown_region:' + at); return r; };
+  // a branch belongs to one city; a whole-company line has none
+  const branchOf = (v: unknown, region: string, at: string) => {
+    const s = text(v, at + '.branch', 40);
+    if (!s) return {};
+    if (!(c.branches?.[region] || []).includes(s)) throw new BudgetError('unknown_branch:' + at);
+    return { branch: s };
+  };
   const seen = new Set<string>();
   const uid = (v: unknown, at: string) => {
     const s = typeof v === 'string' && ID.test(v) ? v : '';
@@ -132,7 +143,7 @@ export function cleanSubmission(input: unknown, c: CleanCtx): SubmissionBody {
     const hc = num(r?.headcount, at + '.headcount', { max: 100000 });
     if (!Number.isInteger(hc)) throw new BudgetError('invalid_number:' + at + '.headcount');
     return {
-      id: uid(r?.id, at), title: text(r?.title, at + '.title', 120, true), forDept, region: regionOk(text(r?.region, at + '.region', 40, true), at),
+      id: uid(r?.id, at), title: text(r?.title, at + '.title', 120, true), forDept, region: regionOk(text(r?.region, at + '.region', 40, true), at), ...branchOf(r?.branch, r?.region, at),
       saudi: r?.saudi === true, headcount: hc,
       basic: num(r?.basic, at + '.basic', { max: 1e7 }), housing: num(r?.housing ?? 0, at + '.housing', { max: 1e7 }),
       transport: num(r?.transport ?? 0, at + '.transport', { max: 1e7 }), other: num(r?.other ?? 0, at + '.other', { max: 1e7 }),
@@ -163,7 +174,7 @@ export function cleanSubmission(input: unknown, c: CleanCtx): SubmissionBody {
       amounts = a.map((x: unknown, m: number) => num(x, at + '.amounts.' + m, { min: item.kind === 'revenue' || item.kind === 'opex' ? -1e10 : 0 }));
     }
     const note = text(r?.note, at + '.note', 500);
-    lines.push({ id: uid(r?.id, at), item: item.id, region: regionOk(text(r?.region, at + '.region', 40, true), at), desc: text(r?.desc, at + '.desc', 200), amounts, ...(note ? { note } : {}), ...(basis ? { basis } : {}) });
+    lines.push({ id: uid(r?.id, at), item: item.id, region: regionOk(text(r?.region, at + '.region', 40, true), at), ...branchOf(r?.branch, r?.region, at), desc: text(r?.desc, at + '.desc', 200), amounts, ...(note ? { note } : {}), ...(basis ? { basis } : {}) });
   });
   for (const p of positions) lines.push(...positionLines(p, c.months, c.params));
   return { lines, positions, study: cleanStudy(b.study), plan: cleanPlan(b.plan, c.months) };
@@ -241,15 +252,24 @@ export function cleanParams(v: unknown): HrParams {
     iqamaAnnual: sar('iqamaAnnual'), workPermitAnnual: sar('workPermitAnnual'), medicalAnnual: sar('medicalAnnual')
   };
 }
-/** The company's cities. */
-export function cleanRegions(v: unknown): Array<{ id: string; name: Txt }> {
+/** The company's cities, each with its branches (if any). Branch ids are unique across the company. */
+export function cleanRegions(v: unknown): CityDef[] {
   const a = Array.isArray(v) ? v : [];
   if (!a.length || a.length > 60) throw new BudgetError('regions_required');
-  const seen = new Set<string>();
+  const seen = new Set<string>(), branchIds = new Set<string>();
   return a.map((r: any, i) => {
     const id = typeof r?.id === 'string' && /^[a-z0-9_-]{1,40}$/.test(r.id) ? r.id : '';
-    if (!id || seen.has(id)) throw new BudgetError('invalid_id:regions.' + i);
+    if (!id || id === 'company' || seen.has(id)) throw new BudgetError('invalid_id:regions.' + i);
     seen.add(id);
-    return { id, name: { en: text(r?.name?.en, 'regions.' + i + '.en', 60, true), ar: text(r?.name?.ar, 'regions.' + i + '.ar', 60, true) } };
+    const raw = Array.isArray(r?.branches) ? r.branches : [];
+    if (raw.length > 300) throw new BudgetError('too_many:branches');
+    const branches = raw.map((b: any, j: number) => {
+      const at = 'regions.' + i + '.branches.' + j;
+      const bid = typeof b?.id === 'string' && /^[a-z0-9_-]{1,40}$/.test(b.id) && b.id !== '-' ? b.id : '';
+      if (!bid || branchIds.has(bid)) throw new BudgetError('invalid_id:' + at);
+      branchIds.add(bid);
+      return { id: bid, name: { en: text(b?.name?.en, at + '.en', 80, true), ar: text(b?.name?.ar, at + '.ar', 80, true) } };
+    });
+    return { id, name: { en: text(r?.name?.en, 'regions.' + i + '.en', 60, true), ar: text(r?.name?.ar, 'regions.' + i + '.ar', 60, true) }, ...(branches.length ? { branches } : {}) };
   });
 }

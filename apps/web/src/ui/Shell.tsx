@@ -23,11 +23,11 @@ export function Shell({ children }: { children: ReactNode }) {
   const fin = s.me.role === 'owner' || s.me.role === 'finance';
   // the order the work happens: study and plan, budget, forecast, reports, then administration
   const groups: Array<{ h: string; links: Array<[string, string, string]> }> = s.me.role === 'contributor'
-    ? [{ h: '', links: [['/budget', 'budget', L('Study, plan and budget', 'الدراسة والخطة والميزانية')]] }]
+    ? [{ h: '', links: [['/budget', 'budget', L('Study, plan and budget', 'الدراسة والخطة والميزانية')], ['/reports/budget-explorer', 'analysis', L('Explore and export', 'استكشاف وتصدير')]] }]
     : [
       ...(fin ? [{ h: L('Study, plan, budget', 'الدراسة والخطة والميزانية'), links: [['/budget', 'budget', L('Department budgets', 'ميزانيات الإدارات')]] as Array<[string, string, string]> }] : []),
       { h: L('Cash forecast', 'التوقع النقدي'), links: [['/', 'overview', t('nav_overview')], ['/cash-flow', 'cash', t('nav_cash')], ['/analysis', 'analysis', t('nav_analysis')], ...(fin ? [['/cash-control', 'balances', L('Cash control and ROI', 'رقابة النقد والعائد')]] as Array<[string, string, string]> : []), ['/pnl', 'pnl', t('nav_pnl')], ['/balances', 'balances', t('nav_balances')], ...(fin ? [['/plans/import', 'cash', L('Load a plan file', 'تحميل ملف خطة')]] as Array<[string, string, string]> : [])] },
-      { h: L('Reports', 'التقارير'), links: [...(fin ? [['/reports/budget-vs-actual', 'variance', L('Budget vs actual', 'الميزانية مقابل الفعلي')]] as Array<[string, string, string]> : []), ['/variance', 'variance', t('nav_variance')], ['/reports/compare', 'analysis', L('Compare plans', 'مقارنة الخطط')], ['/board', 'board', t('nav_board')]] },
+      { h: L('Reports', 'التقارير'), links: [...(fin ? [['/reports/budget-explorer', 'analysis', L('Budget explorer and Excel', 'مستكشف الميزانية وExcel')], ['/reports/budget-vs-actual', 'variance', L('Budget vs actual', 'الميزانية مقابل الفعلي')]] as Array<[string, string, string]> : []), ['/variance', 'variance', t('nav_variance')], ['/reports/compare', 'analysis', L('Compare plans', 'مقارنة الخطط')], ['/board', 'board', t('nav_board')]] },
       ...(fin ? [{ h: L('Administration', 'الإدارة'), links: [...(s.me.role === 'owner' ? [['/people', 'people', L('People and invitations', 'الفريق والدعوات')], ['/look', 'look', t('nav_brand')]] as Array<[string, string, string]> : []), ...(s.me.platformOwner ? [['/companies', 'balances', L('Companies', 'الشركات')]] as Array<[string, string, string]> : []), ['/activity', 'activity', t('nav_activity')]] as Array<[string, string, string]> }] : [])
     ];
   return (

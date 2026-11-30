@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { Loading } from '../ui/Loading';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
-import { KIND_NAMES, positionLines, type Consolidated, type HrParams, type Item, type Kind, type Line, type Position, type Txt } from '@cf13/budget';
+import { KIND_NAMES, positionLines, type CityDef, type Consolidated, type HrParams, type Item, type Kind, type Line, type Position, type Txt } from '@cf13/budget';
 import { api, ApiError } from '../api';
 import { useSession } from '../App';
 import { useI18n } from '../i18n';
@@ -15,7 +15,7 @@ export interface Cycle { id: string; name: string; startMonth: string; months: n
 interface Meta {
   you: { role: string; department: string | null };
   pack: { id: string; name: Txt; departments: Array<{ id: string; name: Txt; covers: Txt }>; allDepartments: Array<{ id: string; name: Txt }>; items: Item[] };
-  regions: Array<{ id: string; name: Txt }>; params: HrParams; settingsVersion: number; cycles: Cycle[];
+  regions: CityDef[]; params: HrParams; settingsVersion: number; cycles: Cycle[];
   guidance: Guidance | null;
 }
 interface Guidance { source: string; period: string; note: string; updatedAt: string; items: Record<string, number> }
@@ -93,7 +93,8 @@ export function BudgetHome() {
         <div><h1>{T('Department budgets', 'ميزانيات الإدارات')}</h1>
           <p className="sub">{T('Each department head prepares their own budget. You approve or return it, and approved budgets add up into one company budget.', 'يعدّ كل مدير إدارة ميزانية إدارته، وتعتمدها أنت أو تعيدها، ثم تجتمع الميزانيات المعتمدة في ميزانية واحدة للشركة.')}</p></div>
         {meta.cycles.length > 0 && <div className="pills"><select className="pill" value={cycleId} onChange={(e) => setCycleId(e.target.value)} aria-label={T('Budget round', 'دورة الميزانية')}>{meta.cycles.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
-          {cycle && <Link className="btn" to={`/budget/${cycle.id}/company`}>{T('Company budget', 'ميزانية الشركة')}</Link>}
+          {cycle && <Link className="btn" to={`/budget/${cycle.id}/explore`}>{T('Explore and export Excel', 'استكشاف وتصدير Excel')}</Link>}
+          {cycle && <Link className="btn ghost" to={`/budget/${cycle.id}/company`}>{T('Company budget', 'ميزانية الشركة')}</Link>}
           {cycle && <Link className="btn ghost" to={`/budget/${cycle.id}/actuals`}>{T('Actuals', 'الفعلي')}</Link>}
           {cycle && <Link className="btn ghost" to={`/budget/${cycle.id}/variance`}>{T('Budget vs actual', 'الميزانية مقابل الفعلي')}</Link>}</div>}
       </div>
@@ -241,7 +242,7 @@ function Settings({ meta, onDone }: { meta: Meta; onDone: () => void }) {
   const sar = (k: keyof HrParams, label: string) => <label className="field"><span>{label}</span><NumInput label={label} value={p[k] as number} onValue={(v) => setP({ ...p, [k]: v ?? 0 })} /></label>;
   return (
     <section className="card" style={{ marginTop: 20 }}>
-      <button type="button" className="fold" aria-expanded={open} onClick={() => setOpen(!open)}><h2>{T('Cities and Saudi HR rates', 'المدن ونسب الموارد البشرية في السعودية')}</h2><span className="ch">{open ? '⌄' : '›'}</span></button>
+      <button type="button" className="fold" aria-expanded={open} onClick={() => setOpen(!open)}><h2>{T('Cities, branches and Saudi HR rates', 'المدن والفروع ونسب الموارد البشرية في السعودية')}</h2><span className="ch">{open ? '⌄' : '›'}</span></button>
       <p className="sub">{T(`HR rates as of ${p.asOf}: `, `نسب الموارد البشرية بتاريخ ${p.asOf}: `)}{p.confirmed ? <b>{T('confirmed by HR', 'مؤكدة من الموارد البشرية')}</b> : <b className="warn-t">{T('to be confirmed by HR before approval', 'تحتاج تأكيد الموارد البشرية قبل الاعتماد')}</b>}</p>
       {open && <>
         <h3 className="an-h3">{T('Cities', 'المدن')}</h3>
@@ -249,6 +250,7 @@ function Settings({ meta, onDone }: { meta: Meta; onDone: () => void }) {
           {regions.map((r, i) => <tr key={r.id}><td><input value={r.name.en} onChange={(x) => setRegions(regions.map((y, j) => (j === i ? { ...y, name: { ...y.name, en: x.target.value } } : y)))} /></td><td><input dir="rtl" value={r.name.ar} onChange={(x) => setRegions(regions.map((y, j) => (j === i ? { ...y, name: { ...y.name, ar: x.target.value } } : y)))} /></td><td><button type="button" className="link" onClick={() => setRegions(regions.filter((_, j) => j !== i))}>{T('Remove', 'حذف')}</button></td></tr>)}
         </tbody></table>
         <button type="button" className="link" onClick={() => setRegions([...regions, { id: 'c' + uid(), name: { en: '', ar: '' } }])}>{T('Add a city', 'إضافة مدينة')}</button>
+        <BranchEditor regions={regions} onChange={setRegions} />
         <h3 className="an-h3">{T('HR cost parameters', 'معايير تكلفة الموارد البشرية')}</h3>
         <div className="bgt-form">
           {rate('gosiSaudiEmployer', T('GOSI, Saudi, employer % (annuities, hazards, SANED)', 'التأمينات، سعودي، % صاحب العمل'))}
@@ -262,7 +264,7 @@ function Settings({ meta, onDone }: { meta: Meta; onDone: () => void }) {
           <label className="field"><span>{T('Rates as of', 'النسب بتاريخ')}</span><input type="date" value={p.asOf} onChange={(x) => setP({ ...p, asOf: x.target.value })} /></label>
         </div>
         <label className="check"><input type="checkbox" checked={p.confirmed} onChange={(x) => setP({ ...p, confirmed: x.target.checked })} /> {T('HR has confirmed these rates', 'أكدت الموارد البشرية هذه النسب')}</label>
-        <div className="actions"><button type="button" className="btn" onClick={() => api('PUT', '/api/budget/settings', { version: meta.settingsVersion, regions: regions.map((r) => ({ ...r, id: r.id.startsWith('c') && r.name.en ? r.name.en.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || r.id : r.id })), params: p }).then(onDone).catch((x) => setE(err(x.code)))}>{T('Save settings', 'حفظ الإعدادات')}</button>{e && <span className="msg err">{e}</span>}</div>
+        <div className="actions"><button type="button" className="btn" onClick={() => api('PUT', '/api/budget/settings', { version: meta.settingsVersion, regions: regions.map((r) => ({ ...r, id: !meta.regions.some((o) => o.id === r.id) && r.name.en ? r.name.en.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || r.id : r.id })), params: p }).then(onDone).catch((x) => setE(err(x.code)))}>{T('Save settings', 'حفظ الإعدادات')}</button>{e && <span className="msg err">{e}</span>}</div>
       </>}
     </section>
   );
@@ -323,6 +325,7 @@ export function DeptBudget() {
     const [base, where] = code.split(':');
     const at = where ? (() => { const [kind, i] = where.split('.'); return kind === 'lines' ? T(` (line ${Number(i) + 1})`, ` (السطر ${Number(i) + 1})`) : kind === 'positions' ? T(` (position ${Number(i) + 1})`, ` (الوظيفة ${Number(i) + 1})`) : ''; })() : '';
     const known: Record<string, Txt> = {
+      unknown_branch: { en: 'Pick a branch of that city', ar: 'اختر فرعًا من المدينة' },
       item_not_in_department: { en: 'An item belongs to another department', ar: 'بند يتبع إدارة أخرى' }, unknown_region: { en: 'Pick a city', ar: 'اختر المدينة' },
       required: { en: 'A required field is empty', ar: 'حقل مطلوب فارغ' }, invalid_number: { en: 'A number is not valid', ar: 'رقم غير صحيح' }, out_of_range: { en: 'A number is out of range', ar: 'رقم خارج النطاق' },
       stale_budget: { en: 'Someone else saved this budget meanwhile: reload the page', ar: 'حفظ شخص آخر هذه الميزانية: أعد تحميل الصفحة' }, budget_submitted: { en: 'It is waiting for approval and cannot change', ar: 'بانتظار الاعتماد ولا يمكن تعديلها' },
@@ -337,8 +340,16 @@ export function DeptBudget() {
   // one line becomes one line per city, the amounts shared equally (quantities too, for quantity x price lines)
   const splitLine = (i: number) => { const l = lines[i], cities = meta.regions.filter((r) => r.id !== 'hq'), k = cities.length || 1;
     const share = (a: number[]) => a.map((v) => Math.round((v / k) * 100) / 100);
-    const parts = cities.map((r) => norm({ ...l, id: uid(), region: r.id, amounts: share(l.amounts), basis: l.basis ? { ...l.basis, qty: share(l.basis.qty) } : undefined }));
+    const parts = cities.map((r) => norm({ ...l, id: uid(), region: r.id, branch: undefined, amounts: share(l.amounts), basis: l.basis ? { ...l.basis, qty: share(l.basis.qty) } : undefined }));
     setLines([...lines.slice(0, i), ...parts, ...lines.slice(i + 1)]); touch(); };
+  // the same for the branches of the line's city; the last branch takes the halalas left over, so the total is unchanged
+  const splitBranches = (i: number) => {
+    const l = lines[i], list = meta.regions.find((r) => r.id === l.region)?.branches || [], k = list.length;
+    if (k < 2) return;
+    const part = (a: number[], j: number) => a.map((v) => { const one = Math.round((v / k) * 100) / 100; return j < k - 1 ? one : Math.round((v - one * (k - 1)) * 100) / 100; });
+    const parts = list.map((b, j) => norm({ ...l, id: uid(), branch: b.id, amounts: part(l.amounts, j), basis: l.basis ? { ...l.basis, qty: part(l.basis.qty, j) } : undefined }));
+    setLines([...lines.slice(0, i), ...parts, ...lines.slice(i + 1)]); touch();
+  };
   const groups = items.reduce<Array<{ g: Txt; items: Item[] }>>((acc2, it) => { const k = acc2.find((x) => x.g.en === it.group.en); if (k) k.items.push(it); else acc2.push({ g: it.group, items: [it] }); return acc2; }, []);
 
   return (
@@ -349,7 +360,7 @@ export function DeptBudget() {
           <h1>{txt(depName)}</h1>
           <p className="sub">{monthLabel(d.cycle.monthKeys[0], lang)} – {monthLabel(d.cycle.monthKeys[n - 1], lang)} · {T('amounts in SAR a month, excluding VAT', 'المبالغ بالريال شهريًا وبدون ضريبة القيمة المضافة')}{d.cycle.deadline ? ' · ' + T('submit by ', 'التسليم بحلول ') + date(d.cycle.deadline, lang, { day: 'numeric', month: 'long' }) : ''}</p>
         </div>
-        <div className="pills"><StatusPill s={status} />{d.submission && d.submission.revision > 1 && <span className="pill">{T('Revision ', 'المراجعة ')}{d.submission.revision}</span>}{d.approvedRevision && status !== 'approved' && <span className="pill ok">{T('Approved revision ', 'المراجعة المعتمدة ')}{d.approvedRevision}</span>}</div>
+        <div className="pills"><StatusPill s={status} />{d.submission && d.submission.revision > 1 && <span className="pill">{T('Revision ', 'المراجعة ')}{d.submission.revision}</span>}{d.approvedRevision && status !== 'approved' && <span className="pill ok">{T('Approved revision ', 'المراجعة المعتمدة ')}{d.approvedRevision}</span>}{d.submission && <Link className="btn ghost" to={`/budget/${cycleId}/explore?dept=${dept}`}>{T('Explore and export Excel', 'استكشاف وتصدير Excel')}</Link>}</div>
       </div>
       {s.me.role !== 'contributor' && <p className="sub" style={{ marginTop: -12, marginBottom: 14 }}><Link className="link" to="/budget">{T('← All departments', '← كل الإدارات')}</Link></p>}
       <DeptHero status={status} deadline={d.cycle.deadline} tab={tab} onTab={setTab}
@@ -383,7 +394,7 @@ export function DeptBudget() {
         {lines.length === 0 && <p className="empty" style={{ marginTop: 12 }}>{T('No lines yet. Add the first item below.', 'لا توجد أسطر بعد. أضف أول بند أدناه.')}</p>}
         {lines.length > 0 && lv === 'cards' && <div className="lc-list">{lines.map((l, i) => (
           <LineCard key={l.id} line={l} item={itemOf(l.item)} groups={groups} regions={meta.regions} months={d.cycle.monthKeys} editable={editable}
-            guide={meta.guidance?.items[l.item]} onChange={(fn) => setLine(i, fn)} onRemove={() => { setLines(lines.filter((_, j) => j !== i)); touch(); }} onSplit={() => splitLine(i)} />))}
+            guide={meta.guidance?.items[l.item]} onChange={(fn) => setLine(i, fn)} onRemove={() => { setLines(lines.filter((_, j) => j !== i)); touch(); }} onSplit={() => splitLine(i)} onBranches={() => splitBranches(i)} />))}
           <div className="lc-total"><span>{T('Total of these lines', 'إجمالي هذه الأسطر')}</span><b className="num">{m(sum(lines.map((l) => sum(l.amounts))))}</b><small>{T('a month on average ', 'متوسط شهري ')}{m(sum(lines.map((l) => sum(l.amounts))) / Math.max(1, n))}</small></div>
         </div>}
         {lines.length > 0 && lv === 'table' && (
@@ -401,7 +412,8 @@ export function DeptBudget() {
                           <select disabled={!editable} value={l.item} onChange={(e) => setLine(i, (x) => ({ ...x, item: e.target.value, basis: itemOf(e.target.value)?.unit ? x.basis : undefined }))} aria-label={T('Item', 'البند')}>
                             {groups.map((gr) => <optgroup key={gr.g.en} label={txt(gr.g)}>{gr.items.map((x) => <option key={x.id} value={x.id}>{txt(x.name)}{x.kind === 'capex' ? ' · capex' : ''}</option>)}</optgroup>)}
                           </select>
-                          <select disabled={!editable} value={l.region} onChange={(e) => setLine(i, (x) => ({ ...x, region: e.target.value }))} aria-label={T('Applies to', 'ينطبق على')}><option value="company">{T('Whole company', 'الشركة كاملة')}</option>{meta.regions.map((r) => <option key={r.id} value={r.id}>{txt(r.name)}</option>)}</select>
+                          <select disabled={!editable} value={l.region} onChange={(e) => setLine(i, (x) => ({ ...x, region: e.target.value, branch: undefined }))} aria-label={T('Applies to', 'ينطبق على')}><option value="company">{T('Whole company', 'الشركة كاملة')}</option>{meta.regions.map((r) => <option key={r.id} value={r.id}>{txt(r.name)}</option>)}</select>
+                          <BranchPick city={meta.regions.find((r) => r.id === l.region)} value={l.branch} disabled={!editable} onPick={(b) => setLine(i, (x) => ({ ...x, branch: b }))} />
                           <input disabled={!editable} placeholder={T('Description', 'الوصف')} value={l.desc} onChange={(e) => setLine(i, (x) => ({ ...x, desc: e.target.value }))} />
                           {editable && <span className="bgt-tools">
                             {it?.unit && <button type="button" className="link" onClick={() => setLine(i, (x) => (x.basis ? { ...x, basis: undefined } : { ...x, basis: { qty: new Array(n).fill(0), price: 0 } }))}>{l.basis ? T('Enter amounts', 'إدخال مبالغ') : T('Quantity × price', 'الكمية × السعر')}</button>}
@@ -516,9 +528,9 @@ function GuidanceLoader({ meta, onDone }: { meta: Meta; onDone: (t: string) => v
  * One budget line as a card: what it is, how much a month, and the shape of the year as a bar strip.
  * The twelve months open only when the department wants them different from each other.
  */
-function LineCard({ line: l, item: it, groups, regions, months, editable, guide, onChange, onRemove, onSplit }: {
-  line: Line; item: Item | undefined; groups: Array<{ g: Txt; items: Item[] }>; regions: Array<{ id: string; name: Txt }>; months: string[]; editable: boolean; guide: number | undefined;
-  onChange: (fn: (l: Line) => Line) => void; onRemove: () => void; onSplit: () => void;
+function LineCard({ line: l, item: it, groups, regions, months, editable, guide, onChange, onRemove, onSplit, onBranches }: {
+  line: Line; item: Item | undefined; groups: Array<{ g: Txt; items: Item[] }>; regions: CityDef[]; months: string[]; editable: boolean; guide: number | undefined;
+  onChange: (fn: (l: Line) => Line) => void; onRemove: () => void; onSplit: () => void; onBranches: () => void;
 }) {
   const { lang, txt } = useI18n();
   const T = (en: string, ar: string) => (lang === 'ar' ? ar : en);
@@ -538,9 +550,10 @@ function LineCard({ line: l, item: it, groups, regions, months, editable, guide,
         <select className="lc-item" disabled={!editable} value={l.item} onChange={(e) => onChange((x) => ({ ...x, item: e.target.value }))} aria-label={T('Item', 'البند')}>
           {groups.map((gr) => <optgroup key={gr.g.en} label={txt(gr.g)}>{gr.items.map((x) => <option key={x.id} value={x.id}>{txt(x.name)}</option>)}</optgroup>)}
         </select>
-        <select className="lc-city" disabled={!editable} value={l.region} onChange={(e) => onChange((x) => ({ ...x, region: e.target.value }))} aria-label={T('Applies to', 'ينطبق على')}>
+        <select className="lc-city" disabled={!editable} value={l.region} onChange={(e) => onChange((x) => ({ ...x, region: e.target.value, branch: undefined }))} aria-label={T('Applies to', 'ينطبق على')}>
           <option value="company">{T('Whole company', 'الشركة كاملة')}</option>
           <optgroup label={T('By city', 'حسب المدينة')}>{regions.map((r) => <option key={r.id} value={r.id}>{txt(r.name)}</option>)}</optgroup></select>
+        <BranchPick city={regions.find((r) => r.id === l.region)} value={l.branch} disabled={!editable} onPick={(b) => onChange((x) => ({ ...x, branch: b }))} />
         {editable && <button type="button" className="lc-x" onClick={onRemove} aria-label={T('Remove this line', 'حذف هذا السطر')} title={T('Remove', 'حذف')}>×</button>}
       </div>
       <input className="lc-desc" disabled={!editable} placeholder={T('What is it for? (optional)', 'لأي غرض؟ (اختياري)')} value={l.desc} onChange={(e) => onChange((x) => ({ ...x, desc: e.target.value }))} />
@@ -569,6 +582,7 @@ function LineCard({ line: l, item: it, groups, regions, months, editable, guide,
         <button type="button" className="link" onClick={() => setOpen(!open)} aria-expanded={open}>{open ? T('Hide months', 'إخفاء الأشهر') : T('Different each month', 'مختلف كل شهر')}</button>
         <button type="button" className="link" onClick={() => grow(2)}>{T('Grow 2% a month', 'نمو 2% شهريًا')}</button>
         {regions.length > 1 && <button type="button" className="link" onClick={onSplit} title={T('One line per city, the amount shared equally', 'سطر لكل مدينة بمبالغ متساوية')}>{l.region === 'company' ? T('Split across cities', 'وزّع على المدن') : T('Split across all cities', 'وزّع على كل المدن')}</button>}
+        {(regions.find((r) => r.id === l.region)?.branches?.length || 0) > 1 && <button type="button" className="link" onClick={onBranches} title={T('One line per branch, the amount shared equally', 'سطر لكل فرع بمبالغ متساوية')}>{T('Split across branches', 'وزّع على الفروع')}</button>}
         {it?.unit && <button type="button" className="link" onClick={() => onChange((x) => (x.basis ? { ...x, basis: undefined } : { ...x, basis: { qty: new Array(n).fill(0), price: 0 } }))}>{l.basis ? T('Enter amounts instead', 'إدخال مبالغ بدلًا من ذلك') : T('Quantity × price', 'الكمية × السعر')}</button>}
       </div>}
       {open && <div className="lc-months">{months.map((k, j) => <label key={k}><span>{monthLabel(k, lang)}</span><NumInput disabled={!editable} label={monthLabel(k, lang)} value={vals[j]} onValue={(v) => setOne(j, v ?? 0)} /></label>)}</div>}
@@ -822,7 +836,7 @@ function Positions({ meta, n, months, positions, editable, onChange, generated }
             <tr key={p.id}>
               <td><input style={{ width: 150 }} disabled={!editable} value={p.title} onChange={(e) => set(i, { title: e.target.value })} aria-label={T('Role', 'الوظيفة')} /></td>
               <td><select disabled={!editable} value={p.forDept} onChange={(e) => set(i, { forDept: e.target.value })}>{meta.pack.allDepartments.map((x) => <option key={x.id} value={x.id}>{txt(x.name)}</option>)}</select></td>
-              <td><select disabled={!editable} value={p.region} onChange={(e) => set(i, { region: e.target.value })}>{meta.regions.map((r) => <option key={r.id} value={r.id}>{txt(r.name)}</option>)}</select></td>
+              <td><select disabled={!editable} value={p.region} onChange={(e) => set(i, { region: e.target.value, branch: undefined })}>{meta.regions.map((r) => <option key={r.id} value={r.id}>{txt(r.name)}</option>)}</select> <BranchPick city={meta.regions.find((r) => r.id === p.region)} value={p.branch} disabled={!editable} onPick={(b) => set(i, { branch: b })} /></td>
               <td><input type="checkbox" disabled={!editable} checked={p.saudi} onChange={(e) => set(i, { saudi: e.target.checked })} aria-label={T('Saudi', 'سعودي')} /></td>
               {num(i, 'headcount', T('Headcount', 'العدد'), 64)}{num(i, 'basic', T('Basic', 'الأساسي'))}{num(i, 'housing', T('Housing', 'السكن'))}{num(i, 'transport', T('Transport', 'النقل'))}{num(i, 'other', T('Other', 'أخرى'))}
               <td><select disabled={!editable} value={p.from} onChange={(e) => set(i, { from: Number(e.target.value), to: Math.max(Number(e.target.value), p.to) })}>{months.map((k, j) => <option key={k} value={j}>{monthLabel(k, lang)}</option>)}</select></td>
@@ -906,6 +920,7 @@ export function CompanyBudget() {
           <p className="sub">{T('The approved budget of every department, added up. SAR, excluding VAT.', 'مجموع الميزانيات المعتمدة لكل الإدارات. بالريال وبدون ضريبة القيمة المضافة.')} {missing.length > 0 && <b className="warn-t">{T('Not yet included: ', 'لم تُضمَّن بعد: ')}{missing.map((d) => txt(d.name)).join(lang === 'ar' ? '، ' : ', ')}</b>}</p></div>
         <div className="pills">
           <label className="check"><input type="checkbox" checked={preview} onChange={(x) => setPreview(x.target.checked)} /> {T('Preview with budgets waiting for approval', 'معاينة مع الميزانيات بانتظار الاعتماد')}</label>
+          <Link className="btn" to={`/budget/${cycleId}/explore`}>{T('Explore and export Excel', 'استكشاف وتصدير Excel')}</Link>
           <button type="button" className="btn ghost" onClick={csv}>{T('Download CSV', 'تنزيل CSV')}</button>
           <Link className="btn ghost" to={`/budget/${cycleId}/variance`}>{T('Budget vs actual', 'الميزانية مقابل الفعلي')}</Link>
           <button type="button" className="btn ghost" onClick={() => nav('/budget')}>{T('Departments', 'الإدارات')}</button>
@@ -1172,5 +1187,41 @@ function HowTo({ first }: { first: boolean }) {
       {open && <ol className="howto-steps">{steps.map(([h, b], i) => <li key={i}><i>{i + 1}</i><div><b>{h}</b><p>{b}</p></div></li>)}
         <li className="tip"><i>✓</i><div><b>{T('Amounts', 'المبالغ')}</b><p>{T('SAR a month, excluding VAT. Only your own department is visible to you.', 'بالريال شهريًا وبدون ضريبة. لا ترى إلا إدارتك.')}</p></div></li></ol>}
     </section>
+  );
+}
+
+/** The branch of a line or position; hidden while its city has no branches. A branch is optional. */
+function BranchPick({ city, value, disabled, onPick }: { city: CityDef | undefined; value: string | undefined; disabled: boolean; onPick: (b: string | undefined) => void }) {
+  const { lang, txt } = useI18n();
+  const T = (en: string, ar: string) => (lang === 'ar' ? ar : en);
+  if (!city?.branches?.length) return null;
+  return <select className="lc-city" disabled={disabled} value={value || ''} onChange={(e) => onPick(e.target.value || undefined)} aria-label={T('Branch', 'الفرع')}>
+    <option value="">{T('Whole city', 'المدينة كاملة')}</option>{city.branches.map((b) => <option key={b.id} value={b.id}>{txt(b.name)}</option>)}</select>;
+}
+
+/** The owner lists each city's branches, one at a time or pasted as a list. Saved with the settings. */
+function BranchEditor({ regions, onChange }: { regions: CityDef[]; onChange: (r: CityDef[]) => void }) {
+  const { lang, txt } = useI18n();
+  const T = (en: string, ar: string) => (lang === 'ar' ? ar : en);
+  const [city, setCity] = useState(regions[0]?.id || ''), [text, setText] = useState('');
+  const cur = regions.find((r) => r.id === city), list = cur?.branches || [];
+  const put = (b: CityDef['branches']) => onChange(regions.map((r) => (r.id === city ? { ...r, branches: b } : r)));
+  const add = () => {
+    const have = new Set(list.map((b) => b.name.en.toLowerCase()));
+    const more = text.split(/\r?\n/).map((l) => l.split(/[|\t]/).map((x) => x.trim())).filter(([en]) => en && !have.has(en.toLowerCase()) && have.add(en.toLowerCase()))
+      .map(([en, ar]) => ({ id: 'b' + uid(), name: { en: en.slice(0, 80), ar: (ar || en).slice(0, 80) } }));
+    put([...list, ...more]); setText('');
+  };
+  return (
+    <>
+      <h3 className="an-h3">{T('Branches', 'الفروع')}</h3>
+      <p className="sub">{T('Optional. Departments then choose a branch on a line or position. A branch in use cannot be removed, but it can be renamed.', 'اختياري. تختار الإدارات الفرع في السطر أو الوظيفة. لا يمكن حذف فرع مستخدم لكن يمكن تغيير اسمه.')}</p>
+      <div className="seg" role="group" aria-label={T('City', 'المدينة')}>{regions.map((r) => <button key={r.id} type="button" aria-pressed={r.id === city} onClick={() => setCity(r.id)}>{txt(r.name) || '…'} <small>{r.branches?.length || 0}</small></button>)}</div>
+      {list.length > 0 && <table className="tbl"><thead><tr><th>{T('Branch, English', 'الفرع بالإنجليزية')}</th><th>{T('Branch, Arabic', 'الفرع بالعربية')}</th><th /></tr></thead><tbody>
+        {list.map((b, i) => <tr key={b.id}><td><input value={b.name.en} aria-label={T('Branch, English', 'الفرع بالإنجليزية')} onChange={(e) => put(list.map((y, j) => (j === i ? { ...y, name: { ...y.name, en: e.target.value } } : y)))} /></td><td><input dir="rtl" value={b.name.ar} aria-label={T('Branch, Arabic', 'الفرع بالعربية')} onChange={(e) => put(list.map((y, j) => (j === i ? { ...y, name: { ...y.name, ar: e.target.value } } : y)))} /></td><td><button type="button" className="link" onClick={() => put(list.filter((_, j) => j !== i))}>{T('Remove', 'حذف')}</button></td></tr>)}
+      </tbody></table>}
+      {cur && <><textarea className="bgt-csv" rows={4} value={text} onChange={(e) => setText(e.target.value)} aria-label={T('New branches', 'فروع جديدة')} placeholder={T('One branch per line. To add the Arabic name: North station | محطة الشمال', 'فرع في كل سطر، ولإضافة الاسم العربي: North station | محطة الشمال')} />
+        <div className="actions"><button type="button" className="btn ghost" disabled={!text.trim()} onClick={add}>{T('Add to ', 'أضف إلى ')}{txt(cur.name)}</button></div></>}
+    </>
   );
 }

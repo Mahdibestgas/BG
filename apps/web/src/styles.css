@@ -1435,3 +1435,25 @@ main { position: relative; }
 @keyframes vc-open { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 @media (max-width: 720px) { .vc-line { grid-template-columns: 1fr auto; } .vc-line .vc-name { grid-column: 1 / -1; } }
 @media (prefers-reduced-motion: reduce) { .vc-form, .vc-todo.on b { animation: none !important; } }
+
+/* budget explorer */
+.bx-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }
+.bx-bar input.pill { min-width: 150px; color: var(--ink); font: inherit; font-size: 12.5px; }
+.bx-xl { display: inline-flex; align-items: center; gap: 8px; }
+.bx-lv { font-size: 12.5px; color: var(--ink2); display: inline-flex; gap: 8px; align-items: center; }
+.bx-lv .link { min-width: 24px; min-height: 24px; }
+.bx-wrap { overflow: auto; max-height: 72vh; border: 1px solid var(--line); border-radius: var(--r-md); }
+.bx-t { border-collapse: separate; border-spacing: 0; font-size: 12.5px; width: max-content; min-width: 100%; }
+.bx-t th, .bx-t td { padding: 7px 10px; border-bottom: 1px solid var(--line); text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.bx-t thead th { position: sticky; top: 0; z-index: 2; background: var(--sunken); font-weight: 600; color: var(--ink2); }
+.bx-t thead small { display: block; font-weight: 400; font-size: 11px; }
+.bx-t .bx-l { position: sticky; inset-inline-start: 0; z-index: 1; background: var(--surface); text-align: start; min-width: 230px; max-width: 340px; overflow: hidden; text-overflow: ellipsis; font-weight: 400; }
+.bx-t thead .bx-l { z-index: 3; background: var(--sunken); font-weight: 600; }
+.bx-t .d0 .bx-l, .bx-t .d0 .bx-tot { font-weight: 650; }
+.bx-tot { font-weight: 600; }
+.bx-sum th, .bx-sum td { position: sticky; bottom: 0; background: var(--sunken) !important; font-weight: 700 !important; border-top: 2px solid var(--brand); }
+.bx-x { display: inline-grid; place-items: center; width: 24px; height: 24px; margin-inline-end: 4px; border: 0; background: none; color: var(--ink2); font-size: 16px; cursor: pointer; transition: transform var(--m-fast) var(--m-ease); }
+.bx-x.on { transform: rotate(90deg); }
+[dir="rtl"] .bx-x:not(.on) { transform: scaleX(-1); }
+@media (max-width: 640px) { .bx-t .bx-l { min-width: 150px; max-width: 170px; } }
+@media (prefers-reduced-motion: reduce) { .bx-x { transition: none; } }

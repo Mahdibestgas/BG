@@ -132,3 +132,22 @@ test('variance commentary: the tolerance is 5% and 5,000 SAR, year to date runs 
   assert.equal(cleanCommentary({ cause: 'weird', explanation: ' x ' }).cause, 'other');
   assert.throws(() => cleanCommentary({ explanation: '' }));
 });
+
+test('explorer: weeks add back to every month, every view adds up to the same total, branches stay in their city', async () => {
+  const { weeksOf, toWeeks, pivot, exploreRows, addUp, filterRows } = await import('../src/index');
+  for (const start of ['2027-01', '2028-02', '2026-07']) {
+    const keys = monthKeys(start, 12), w = weeksOf(keys);
+    assert.equal(w.reduce((t, x) => t + x.days, 0), keys.reduce((t, k) => t + new Date(Date.UTC(+k.slice(0, 4), +k.slice(5, 7), 0)).getUTCDate(), 0), 'every day once');
+    assert.ok(w.slice(1).every((x) => new Date(x.start).getUTCDay() === 0), 'weeks start on Sunday');
+    const a = keys.map((_, i) => Math.round((1234.57 * (i + 1) - (i === 4 ? 9999.99 : 0)) * 100) / 100);
+    assert.equal(addUp(toWeeks(a, w)), addUp(a));
+    keys.forEach((_, m) => { const one = a.map((v, i) => (i === m ? v : 0)); assert.equal(addUp(toWeeks(one, w)), a[m], 'month ' + m); });
+  }
+  const keys = monthKeys('2027-01', 12), L = (id: string, item: string, region: string, branch: string, v: number) => ({ id, item, region, branch, desc: '', amounts: new Array(12).fill(v) });
+  const rows = exploreRows(KSA_LPG, [{ dept: 'operations', status: 'approved', revision: 1, body: { lines: [L('1', 'op_fuel', 'riyadh', 'n', 100.33), L('2', 'op_rent', 'riyadh', 'n', 10), L('3', 'op_fuel', 'jeddah', '', 7)], positions: [] } }, { dept: 'sales', status: 'draft', revision: 1, body: { lines: [L('4', 'sa_branch_cash', 'riyadh', 'n', 1000)], positions: [] } }]);
+  for (const span of ['month', 'week', 'quarter', 'year'] as const) for (const dims of [['region', 'branch', 'dept', 'item'], ['dept', 'group', 'item'], ['item', 'region', 'branch']] as any[]) {
+    const p = pivot(rows, dims, 'spend', span, keys); assert.equal(addUp(p.total), 1407.96, span); assert.equal(addUp(p.nodes.map((x) => x.total)), 1407.96);
+  }
+  assert.equal(addUp(pivot(rows, ['dept'], 'net', 'month', keys).total), 10592.04);
+  assert.equal(filterRows(rows, { region: 'riyadh', branch: 'n' }).length, 3); assert.equal(filterRows(rows, { branch: '-' }).length, 1);
+});

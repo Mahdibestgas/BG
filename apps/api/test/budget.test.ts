@@ -203,6 +203,37 @@ test('budget against actual uses only approved departments and the months that h
   assert.ok(fuel, 'an actual with no budget still shows'); assert.equal(fuel.actual[0], 7000);
 });
 
+test('branches, explorer and Excel: a branch belongs to its city, heads see and export only their own department', async () => {
+  let m = (await O.call('GET', '/api/budget/meta')).body;
+  const regions = m.regions.map((r: any) => (r.id === 'riyadh' ? { ...r, branches: [{ id: 'r-north', name: { en: 'North', ar: 'الشمال' } }, { id: 'r-south', name: { en: 'South', ar: 'الجنوب' } }] } : r));
+  let r = await O.call('PUT', '/api/budget/settings', { version: m.settingsVersion, regions: [...regions.slice(0, -1), { ...regions[regions.length - 1], branches: [{ id: 'r-north', name: { en: 'X', ar: 'X' } }] }], params: m.params });
+  assert.equal(r.status, 400, 'one branch id cannot sit in two cities');
+  r = await O.call('PUT', '/api/budget/settings', { version: m.settingsVersion, regions, params: m.params });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const round = await O.call('POST', '/api/budget/cycles', { name: 'Branch round', startMonth: '2028-01', months: 12 });
+  assert.equal(round.status, 201, JSON.stringify(round.body)); const id = round.body.id || round.body.cycle?.id; assert.ok(id);
+  const url = `/api/budget/cycles/${id}/departments/operations`, line = (x: object) => ({ version: 0, body: { positions: [], lines: [{ id: 'a', item: 'op_fuel', region: 'riyadh', desc: '', amounts: twelve(1000.01), ...x }] } });
+  r = await OPS.call('PUT', url, line({ branch: 'nope' })); assert.equal(r.status, 400); assert.match(r.body.error, /^unknown_branch/);
+  r = await OPS.call('PUT', url, line({ region: 'company', branch: 'r-north' })); assert.equal(r.status, 400, 'a whole-company line has no branch');
+  const good = line({ branch: 'r-north' }); good.body.lines.push({ id: 'b', item: 'op_rent', region: 'company', desc: '=1+1', amounts: twelve(50) } as any);
+  r = await OPS.call('PUT', url, good); assert.equal(r.status, 200, JSON.stringify(r.body));
+  m = (await O.call('GET', '/api/budget/meta')).body;
+  r = await O.call('PUT', '/api/budget/settings', { version: m.settingsVersion, regions: m.regions, params: m.params }); assert.equal(r.status, 200, 'whole-company lines do not block saving settings: ' + JSON.stringify(r.body));
+  m = (await O.call('GET', '/api/budget/meta')).body;
+  r = await O.call('PUT', '/api/budget/settings', { version: m.settingsVersion, regions: m.regions.map((x: any) => ({ ...x, branches: [] })), params: m.params });
+  assert.equal(r.status, 409); assert.equal(r.body.error, 'branch_in_use:r-north');
+  r = await O.call('GET', `/api/budget/cycles/${id}/explore?scope=latest`); assert.equal(r.status, 200); assert.equal(r.body.rows.length, 2); assert.equal(r.body.rows[0].branch, 'r-north');
+  r = await O.call('GET', `/api/budget/cycles/${id}/explore?scope=approved`); assert.equal(r.body.rows.length, 0, 'a draft is not approved');
+  r = await HR.call('GET', `/api/budget/cycles/${id}/explore`); assert.equal(r.status, 200); assert.equal(r.body.rows.length, 0, 'HR sees no operations line'); assert.deepEqual(r.body.statuses.map((x: any) => x.dept), ['hr']);
+  assert.ok([403, 404].includes((await X.call('GET', `/api/budget/cycles/${id}/explore`)).status));
+  const { unzipSync, strFromU8 } = await import('fflate');
+  const file = async (c: Client, q: string) => { const x = await fetch(`${base}/api/budget/cycles/${id}/export.xlsx?${q}`, { headers: { cookie: c.cookie } }); if (x.status !== 200) return { status: x.status, all: '', files: [] as string[] }; const z = unzipSync(new Uint8Array(await x.arrayBuffer())); return { status: 200, all: Object.entries(z).filter(([k]) => k.endsWith('.xml')).map(([, v]) => strFromU8(v)).join(' '), files: Object.keys(z) }; };
+  const own = await file(O, 'scope=latest'); assert.equal(own.status, 200); assert.ok(own.all.includes('Riyadh · North')); assert.ok(own.files.some((f) => f.startsWith('xl/charts/chart')));
+  assert.ok(!own.all.includes('<f>1+1</f>'), 'typed text never becomes a formula');
+  const hr = await file(HR, 'scope=latest&dept=operations'); assert.equal(hr.status, 200); assert.ok(!hr.all.includes('1000.01') && !hr.all.includes('Riyadh · North'), 'a head asking for another department still gets only their own');
+  assert.equal((await file(O, 'region=mars')).status, 404); assert.ok([403, 404].includes((await file(X, '')).status)); assert.equal((await fetch(`${base}/api/budget/cycles/${id}/export.xlsx`)).status, 401);
+});
+
 test('variance commentary: each head explains only their own lines, finance accepts or asks again, other companies see nothing', async () => {
   const dv = `/api/budget/cycles/${cycle}/departments/operations/variance`;
   assert.equal((await HR.call('GET', dv)).status, 403, 'HR cannot see operations');

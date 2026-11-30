@@ -1,7 +1,13 @@
-import { Body, Controller, Get, Inject, Param, Patch, Post, Put, Query } from '@nestjs/common';
+import fs from 'node:fs';
+import path from 'node:path';
+import { Body, Controller, Get, Inject, Param, Patch, Post, Put, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
+import { DEFAULT_THEME, type Theme } from '@cf13/theme';
+import { budgetWorkbook, type ExportInput } from './budgetExport';
+import { imageInfo } from './xlsx';
 import {
-  BudgetError, budgetToCashPlan, cleanActuals, cleanCommentary, cleanParams, EXPLAIN_RULE, lineToDate, cleanRegions, cleanSubmission, consolidate, DEFAULT_PARAMS, deptOf, itemOf, monthKeys, packOf, readiness, sum, varianceRows,
-  type HrParams, type Pack, type SubmissionBody
+  BudgetError, budgetToCashPlan, cleanActuals, cleanCommentary, cleanParams, EXPLAIN_RULE, lineToDate, cleanRegions, cleanSubmission, consolidate, DEFAULT_PARAMS, deptOf, exploreRows, filterRows, itemOf, monthKeys, packOf, readiness, sum, varianceRows,
+  type CityDef, type ExploreEntry, type HrParams, type Pack, type SubmissionBody
 } from '@cf13/budget';
 import { Prisma } from '@prisma/client';
 import { forecast, type CoreModel } from '@cf13/engine';
@@ -56,7 +62,7 @@ export class BudgetController {
     const pack = packOf(s?.pack);
     return {
       pack, version: s?.version ?? 0,
-      regions: (s?.regions as Array<{ id: string; name: { en: string; ar: string } }> | undefined) ?? pack.regions,
+      regions: (s?.regions as CityDef[] | undefined) ?? (pack.regions as CityDef[]),
       params: s ? cleanParams(s.params) : DEFAULT_PARAMS,
       guidance: (s?.guidance as Guidance | null | undefined) ?? null
     };
@@ -125,11 +131,15 @@ export class BudgetController {
       const cur = await tx.budgetSettings.findFirst();
       if ((cur?.version ?? 0) !== b?.version) throw new AppError('stale_settings', 409);
       // a city still used by a budget line or position cannot disappear (rename it instead: its id stays)
-      const keep = new Set(regions.map((r) => r.id));
+      // (whole-company lines use no city); the same for a branch
+      const keep = new Set(['company', ...regions.map((r) => r.id)]);
+      const keepBranch = new Set(regions.flatMap((r) => (r.branches || []).map((x) => r.id + '/' + x.id)));
       for (const sub of await tx.budgetSubmission.findMany({ select: { body: true } })) {
         const body = sub.body as unknown as SubmissionBody;
         const used = [...(body?.lines || []).map((l) => l.region), ...(body?.positions || []).map((p) => p.region)].find((r) => !keep.has(r));
         if (used) throw new AppError('region_in_use:' + used, 409);
+        const b2 = [...(body?.lines || []), ...(body?.positions || [])].find((x) => x.branch && !keepBranch.has(x.region + '/' + x.branch));
+        if (b2) throw new AppError('branch_in_use:' + b2.branch, 409);
       }
       const saved = cur
         ? await tx.budgetSettings.update({ where: { tenantId: ctx.tenantId }, data: { regions: regions as any, params: params as any, version: { increment: 1 } } })
@@ -226,7 +236,7 @@ export class BudgetController {
       const c = await this.cycle(tx, id);
       if (c.status !== 'open') throw new AppError('cycle_closed', 409);
       let body: SubmissionBody;
-      try { body = cleanSubmission(b?.body, { pack: s.pack, dept, months: c.months, regions: s.regions.map((r) => r.id), params: s.params }); } catch (e) { return asApp(e); }
+      try { body = cleanSubmission(b?.body, { pack: s.pack, dept, months: c.months, regions: s.regions.map((r) => r.id), branches: Object.fromEntries(s.regions.map((r) => [r.id, (r.branches || []).map((b) => b.id)])), params: s.params }); } catch (e) { return asApp(e); }
       const last = await this.latest(tx, id, dept);
       if ((last?.version ?? 0) !== b?.version) throw new AppError('stale_budget', 409);
       if (last && last.status === 'submitted') throw new AppError('budget_submitted', 409);
@@ -309,6 +319,81 @@ export class BudgetController {
       const r = consolidate(s.pack, keys, use.map((u) => ({ dept: u.dept, body: u.body })));
       return { ok: true, cycle: { id: c.id, name: c.name, status: c.status, monthKeys: keys }, included: use.map((u) => ({ department: u.dept, status: u.status, revision: u.revision })), budget: r };
     });
+  }
+
+  // ---------------------------------------------------------------- explore and export
+  /**
+   * The budgets someone may look into: approved revisions, or the latest of each department (drafts included).
+   * A department head only ever gets their own department, whatever the request asks for.
+   */
+  private async exploreEntries(tx: Tx, ctx: Ctx, pack: Pack, cycleId: string, scope: 'approved' | 'latest', dept: string) {
+    const only = ctx.role === 'contributor' ? ctx.department || '' : dept;
+    if (ctx.role === 'contributor' && !only) throw new AppError('forbidden', 403);
+    if (only && !deptOf(pack, only)) throw new AppError('not_found', 404);
+    const subs = await tx.budgetSubmission.findMany({ where: { cycleId, ...(only ? { department: only } : {}) }, orderBy: { revision: 'desc' } });
+    const depts = pack.departments.filter((d) => !only || d.id === only);
+    const entries: ExploreEntry[] = [], statuses: Array<{ dept: string; status: string; revision: number | null }> = [];
+    for (const d of depts) {
+      const mine = subs.filter((x) => x.department === d.id), x = scope === 'approved' ? mine.find((y) => y.status === 'approved') : mine[0];
+      if (x) entries.push({ dept: d.id, status: x.status, revision: x.revision, body: x.body as unknown as SubmissionBody });
+      statuses.push({ dept: d.id, status: mine[0]?.status || 'not_started', revision: mine[0]?.revision ?? null });
+    }
+    return { entries, statuses, only };
+  }
+
+  /** Every budget line the person may see, not added up: the explorer screen groups it by branch, city, month or week. */
+  @Get('cycles/:id/explore') @Roles('owner', 'finance', 'contributor')
+  async explore(@Context() ctx: Ctx, @Param('id') id: string, @Query('scope') scope: string) {
+    return this.db.inTenant(ctx.tenantId, async (tx) => {
+      const c = await this.cycle(tx, id), s = await this.settings(tx);
+      const e = await this.exploreEntries(tx, ctx, s.pack, id, scope === 'approved' ? 'approved' : 'latest', '');
+      return { ok: true, cycle: { id: c.id, name: c.name, status: c.status, monthKeys: monthKeys(c.startMonth, c.months) }, scope: scope === 'approved' ? 'approved' : 'latest', statuses: e.statuses, rows: exploreRows(s.pack, e.entries) };
+    });
+  }
+
+  /** The same figures as a designed Excel workbook. */
+  @Get('cycles/:id/export.xlsx') @Roles('owner', 'finance', 'contributor')
+  async exportXlsx(@Context() ctx: Ctx, @Param('id') id: string, @Query() qs: Record<string, unknown>, @Res() res: Response) {
+    const one = (k: string) => (typeof qs[k] === 'string' ? (qs[k] as string).slice(0, 60) : '');
+    const out = await this.db.inTenant(ctx.tenantId, async (tx) => {
+      const c = await this.cycle(tx, id), s = await this.settings(tx), keys = monthKeys(c.startMonth, c.months);
+      const scope = one('scope') === 'approved' ? 'approved' as const : 'latest' as const, lang = one('lang') === 'ar' ? 'ar' as const : 'en' as const;
+      const e = await this.exploreEntries(tx, ctx, s.pack, id, scope, one('dept'));
+      const region = one('region'), branch = one('branch'), L = (t: { en: string; ar: string }) => t[lang];
+      const city = s.regions.find((r) => r.id === region), br = s.regions.flatMap((r) => r.branches || []).find((b) => b.id === branch);
+      if ((region && region !== 'company' && !city) || (branch && branch !== '-' && !br)) throw new AppError('not_found', 404);
+      const rows = filterRows(exploreRows(s.pack, e.entries), { region, branch });
+      const tenant = await tx.tenant.findUniqueOrThrow({ where: { id: ctx.tenantId } });
+      const brandRow = await tx.branding.findFirst();
+      const me = await tx.membership.findFirst({ where: { accountId: ctx.accountId }, include: { account: { select: { name: true } } } });
+      let logo: Uint8Array | null = brandRow?.logo ? new Uint8Array(brandRow.logo) : null;
+      if (!logo && tenant.name.trim().toLowerCase() === 'best gas') { try { logo = new Uint8Array(fs.readFileSync(path.resolve(__dirname, '../../web/public/bestgas-logo.png'))); } catch { logo = null; } }
+      const info = logo ? imageInfo(logo) : null;
+      // budget against actual is kept by item and city, so it cannot be cut by branch
+      let actuals = null;
+      if (!branch) {
+        const all = await tx.budgetActual.findMany({ where: { cycleId: id } }), months = keys.filter((k) => all.some((a) => a.month === k));
+        if (months.length) {
+          const ok = (it: string) => !e.only || itemOf(s.pack, it)?.dept === e.only;
+          const v = varianceRows(s.pack, keys, (await this.approved(tx, s.pack, id)).filter((a) => !e.only || a.dept === e.only), all.filter((a) => ok(a.item)).map((a) => ({ month: a.month, item: a.item, region: a.region, amount: Number(a.amount) })));
+          actuals = { asOf: months[months.length - 1], rows: v.rows.filter((r) => !region || r.region === region).map((r) => { const t = lineToDate(r, keys, months); return { dept: r.dept, item: r.item, region: r.region, kind: r.kind, budget: t.budget, actual: t.actual }; }).filter((r) => r.budget || r.actual) };
+        }
+      }
+      const t = { ...DEFAULT_THEME, ...((brandRow?.theme as Partial<Theme> | null) || {}) };
+      const input: ExportInput = {
+        lang, company: lang === 'ar' && tenant.nameAr ? tenant.nameAr : tenant.name, companyOther: lang === 'ar' ? tenant.name : tenant.nameAr || '', cycle: c.name, months: keys, pack: s.pack, regions: s.regions,
+        entries: e.entries, rows, statuses: e.statuses, scope, single: e.only || null, by: me?.account.name || '', guidance: s.guidance, actuals, comments: await this.comments(tx, id, e.only || undefined),
+        filters: [...(e.only ? [L(deptOf(s.pack, e.only)!.name)] : []), ...(region ? [city ? L(city.name) : lang === 'ar' ? 'الشركة كاملة' : 'Whole company'] : []), ...(branch ? [br ? L(br.name) : lang === 'ar' ? 'بدون فرع' : 'No branch given'] : [])],
+        filtered: !!(region || branch), theme: t, logo: logo && info ? { data: logo, ...info } : null
+      };
+      await this.audit(tx, ctx, 'budget_exported', id, { scope, department: e.only || 'all', region: region || 'all', branch: branch || 'all', lines: rows.length });
+      return { input, name: `${c.name}${e.only ? ' ' + e.only : ''} ${new Date().toISOString().slice(0, 10)}.xlsx` };
+    });
+    // built after the transaction: a big workbook must not hold the database
+    const data = budgetWorkbook(out.input);
+    const ascii = out.name.replace(/[^A-Za-z0-9 ._-]+/g, '').trim() || 'budget.xlsx';
+    res.set({ 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(out.name)}`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    res.send(Buffer.from(data));
   }
 
   // ---------------------------------------------------------------- actuals, variance, forecast
