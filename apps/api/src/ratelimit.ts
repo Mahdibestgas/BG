@@ -17,10 +17,12 @@ function rulesFor(req: Request): Rule[] {
   const path = req.path, write = req.method !== 'GET' && req.method !== 'HEAD';
   const auth = req.method === 'POST' && /^\/api\/auth\/(login|signup|firebase|password|switch|invite\/accept|reset|totp\/[a-z]+)$/.test(path);
   const heavy = req.method === 'GET' && /^\/api\/plans\/[^/]+\/(forecast|items)$/.test(path);
+  const xlsx = req.method === 'GET' && /\/export\.xlsx$/.test(path);   // builds a whole workbook synchronously on the one event-loop thread
   const out: Rule[] = [{ name: 'all', limit: num('CF13_RATE_ALL', 900), windowMs: 60_000 }];
   if (auth) out.push({ name: 'auth', limit: num('CF13_RATE_AUTH', 10), windowMs: 60_000 }, { name: 'auth-hour', limit: num('CF13_RATE_AUTH_HOUR', 60), windowMs: 3_600_000 });
   else if (write) out.push({ name: 'write', limit: num('CF13_RATE_WRITE', 90), windowMs: 60_000 });
   if (heavy) out.push({ name: 'heavy', limit: num('CF13_RATE_HEAVY', 180), windowMs: 60_000 });
+  if (xlsx) out.push({ name: 'export', limit: num('CF13_RATE_EXPORT', 12), windowMs: 60_000 });
   return out;
 }
 

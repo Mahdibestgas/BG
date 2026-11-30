@@ -295,8 +295,9 @@ export function budgetWorkbook(o: ExportInput): Uint8Array {
   if (rows.length) rb = cross(sb, rb, T('Spending: branch by department, whole period', 'الإنفاق: الفرع حسب الإدارة، الفترة كاملة'), T('City and branch', 'المدينة والفرع'), bparts);
   // branch detail: city, branch, department, item, open and close with the outline buttons
   const bd = page(N.brd, T('Branch detail', 'تفصيل الفروع'), base + ' · ' + T('City, branch, department, item. Use the 1 2 3 buttons to fold.', 'المدينة ثم الفرع ثم الإدارة والبند. استخدم الأزرار 1 2 3 للطي.'), wide);
+  const BIG = bparts.length > 150;   // beyond this, the branch-by-item detail and per-branch weeks are skipped (a note says so) so the file still builds fast
   const det: Row[] = [];
-  for (const p of bparts) {
+  if (!BIG) for (const p of bparts) {
     for (const [isRev, nm] of [[true, T('Revenue', 'الإيرادات')], [false, T('Spending', 'الإنفاق')]] as Array<[boolean, string]>) {
       const l = rows.filter((r) => p.get(r) && (r.pl === 'revenue') === isRev); if (!l.length) continue;
       const cb: Crit = { ...p.crit, ...(isRev ? { pl: P('revenue') } : { not: 'revenue' as PlLine }) };
@@ -304,7 +305,8 @@ export function budgetWorkbook(o: ExportInput): Uint8Array {
       for (const d of deptIds) { const ld = l.filter((r) => r.dept === d); if (!ld.length) continue; det.push({ label: D(d), level: 1, crit: { ...cb, dept: D(d) }, v: sumRows(ld) }); for (const it of [...new Set(ld.map((r) => r.item))]) det.push({ label: I(it), level: 2, crit: { ...cb, dept: D(d), item: I(it) }, v: sumRows(ld.filter((r) => r.item === it)) }); }
     }
   }
-  if (det.length) { const c0 = table(bd, 5, T('Branch, department, item', 'الفرع والإدارة والبند'), det); bd.cf = []; void c0; } bd.freeze = [6, 2]; bd.titleRows = [6, 6];
+  if (det.length) { const c0 = table(bd, 5, T('Branch, department, item', 'الفرع والإدارة والبند'), det); bd.cf = []; void c0; }
+  else { bd.merge(5, 1, 5, 10); bd.set(5, 1, T(`Too many branch-parts (${bparts.length}) to list item by item here. Use the Branches sheet, or export one city or branch for its detail.`, `عدد الفروع كبير (${bparts.length}) لعرضه بندًا ببند هنا. استخدم صفحة الفروع أو صدّر مدينة أو فرعًا واحدًا لتفصيله.`), { ...S.note, color: WARN, b: true }); bd.ht(5, 30); } bd.freeze = [6, 2]; bd.titleRows = [6, 6];
 
   // ================================================================ weeks
   const wk = page(N.wk, T('Weeks', 'الأسابيع'), base + ' · ' + T('Each month spread over its days, Sunday to Saturday. Not a separate weekly budget.', 'كل شهر موزع على أيامه من الأحد إلى السبت. وليست ميزانية أسبوعية مستقلة.'), 3 + weeks.length);
@@ -319,8 +321,8 @@ export function budgetWorkbook(o: ExportInput): Uint8Array {
   wkBlock(T('Spending by department', 'الإنفاق حسب الإدارة'), deptIds.map((d) => ({ label: D(d), l: spendRows.filter((r) => r.dept === d) })));
   wkBlock(T('Revenue by city', 'الإيرادات حسب المدينة'), cityIds.map((c) => ({ label: C(c), l: revRows.filter((r) => r.region === c) })));
   wkBlock(T('Spending by city', 'الإنفاق حسب المدينة'), cityIds.map((c) => ({ label: C(c), l: spendRows.filter((r) => r.region === c) })));
-  wkBlock(T('Revenue by branch', 'الإيرادات حسب الفرع'), bparts.map((p) => ({ label: p.label, l: revRows.filter(p.get) })));
-  wkBlock(T('Spending by branch', 'الإنفاق حسب الفرع'), bparts.map((p) => ({ label: p.label, l: spendRows.filter(p.get) })));
+  if (!BIG) { wkBlock(T('Revenue by branch', 'الإيرادات حسب الفرع'), bparts.map((p) => ({ label: p.label, l: revRows.filter(p.get) })));
+  wkBlock(T('Spending by branch', 'الإنفاق حسب الفرع'), bparts.map((p) => ({ label: p.label, l: spendRows.filter(p.get) }))); }
   wk.freeze = [7, 3]; wk.titleRows = [6, 7];
 
   // ================================================================ items
@@ -332,7 +334,8 @@ export function budgetWorkbook(o: ExportInput): Uint8Array {
     for (const isRev of [true, false]) {
       const lk = ld.filter((r) => (r.pl === 'revenue') === isRev); if (!lk.length) continue;
       itRows.push({ label: D(d) + ' — ' + (isRev ? T('Revenue', 'الإيرادات') : T('Spending', 'الإنفاق')), kind: 'sub', crit: { dept: D(d), ...(isRev ? { pl: P('revenue') } : { not: 'revenue' as PlLine }) }, v: sumRows(lk) });
-      const ids = [...new Set(lk.map((r) => r.item))].sort((a, b) => tot(ld.filter((r) => r.item === b)) - tot(ld.filter((r) => r.item === a)));
+      const itot = new Map<string, number>(); for (const r of ld) itot.set(r.item, addUp([itot.get(r.item) || 0, addUp(r.amounts)]));
+      const ids = [...new Set(lk.map((r) => r.item))].sort((a, b) => (itot.get(b) || 0) - (itot.get(a) || 0));
     for (const x of ids) { itemAt.push([6 + itRows.length, x]); itRows.push({ label: I(x), level: 1, crit: { dept: D(d), item: I(x) }, v: sumRows(ld.filter((r) => r.item === x)) }); }
     }
   }
