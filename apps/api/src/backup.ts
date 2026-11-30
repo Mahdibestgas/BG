@@ -3,7 +3,7 @@
 //   - Every day after 02:00 Riyadh time the server emails the same file to the system owner(s), when RESEND_API_KEY
 //     is set. CF13_BACKUP_EMAIL=off switches the email off.
 // What is in it: every company the owner belongs to, with its settings, logo, plans, budget rounds, department
-// submissions, actuals, members (names, emails, roles; never passwords or keys) and the last 5,000 audit entries.
+// submissions, actuals, variance explanations, members (names, emails, roles; never passwords or keys) and the last 5,000 audit entries.
 import { Controller, Get, Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { gzipSync } from 'node:zlib';
@@ -34,6 +34,7 @@ export async function buildBackup(db: Db, accountId: string) {
         budgetCycles: await tx.budgetCycle.findMany(),
         budgetSubmissions: await tx.budgetSubmission.findMany(),
         budgetActuals: await tx.budgetActual.findMany(),
+        budgetComments: await tx.budgetComment.findMany(),
         members: members.map((m) => ({ role: m.role, department: m.department, since: m.createdAt, name: m.account.name, email: m.account.email, language: m.account.language })),
         audit: await tx.auditEntry.findMany({ orderBy: { at: 'desc' }, take: 5000 })
       };

@@ -342,7 +342,7 @@ test('backup: only the system owner downloads it; it holds the company and its b
     const doc = JSON.parse(gunzipSync(Buffer.from(await r.arrayBuffer())).toString('utf8'));
     assert.equal(doc.format, 'khitta-backup');
     const mine = doc.companies.find((c: any) => c.company.id === tenant);
-    assert.ok(mine, 'my company is in it'); assert.ok(mine.budgetCycles.length >= 1); assert.ok(mine.members.length >= 3);
+    assert.ok(mine, 'my company is in it'); assert.equal(mine.budgetComments.length, 1, 'variance explanations are backed up'); assert.ok(mine.budgetCycles.length >= 1); assert.ok(mine.members.length >= 3);
     assert.ok(!doc.companies.some((c: any) => c.company.id === tenantX), 'a company I am not in is not');
     assert.ok(!/passwordHash|password_hash/.test(JSON.stringify(doc)), 'no password hashes');
   } finally { process.env.CF13_PLATFORM_OWNERS = prev; }
