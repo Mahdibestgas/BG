@@ -128,7 +128,7 @@ export class PlansController {
   /** Board approvals recorded against this plan, newest first (each is a permanent audit entry). */
   @Get(':id/approvals') @KeyOk()
   async approvals(@Context() ctx: Ctx, @Param('id') id: string) {
-    if (!isUuid(id)) throw new AppError('not_found', 404);
+    await this.plan(ctx, id);   // the plan must belong to this company, or 404 (not an empty list for any id)
     const rows = await this.db.inTenant(ctx.tenantId, (tx) => tx.auditEntry.findMany({ where: { entity: 'plan', entityId: id, action: 'plan_approved' }, orderBy: { at: 'desc' }, take: 20 }));
     return { ok: true, approvals: rows.map((r) => ({ id: r.id, at: r.at, changes: r.changes })) };
   }

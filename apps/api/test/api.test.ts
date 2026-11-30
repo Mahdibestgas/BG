@@ -251,7 +251,7 @@ test('row-level security covers board approvals: one company can neither see nor
   let r = await A.call('POST', `/api/plans/${planA}/approve`, { version, approvedBy: 'Board of Test Gas', meeting: '2026-11-12', resolution: 'R-1', confirm: true });
   assert.equal(r.status, 201 === r.status ? 201 : 200, JSON.stringify(r.body));
   assert.equal((await A.call('GET', `/api/plans/${planA}/approvals`)).body.approvals.length, 1);
-  assert.equal((await B.call('GET', `/api/plans/${planA}/approvals`)).body.approvals.length, 0, 'company B sees none of company A’s approvals');
+  assert.equal((await B.call('GET', `/api/plans/${planA}/approvals`)).status, 404, 'company A’s plan is simply not found for company B (no empty list for any id)');
   assert.equal((await B.call('POST', `/api/plans/${planA}/approve`, { version, approvedBy: 'x', meeting: '2026-11-12', resolution: 'R-9', confirm: true })).status, 404, 'and cannot approve a plan it cannot see');
   assert.equal((await A.call('POST', `/api/plans/${planA}/approve`, { version: version + 5, approvedBy: 'x', meeting: '2026-11-12', resolution: 'R-2', confirm: true })).status, 409, 'the board approves exactly the version it saw');
   assert.equal((await A.call('POST', `/api/plans/${planA}/approve`, { version, approvedBy: 'x', meeting: '2026-11-12', resolution: 'R-3', confirm: false })).status, 400, 'an explicit confirmation is required');
