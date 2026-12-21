@@ -221,11 +221,14 @@ function NewCycle({ onDone }: { onDone: (id: string) => void }) {
   return (
     <section className="card" style={{ marginTop: 20 }}>
       <h2>{T('Open a budget round', 'فتح دورة ميزانية')}</h2>
-      <p className="sub">{T('For example the 2027 budget: twelve months from January. Every department then prepares its part.', 'مثل ميزانية 2027: اثنا عشر شهرًا من يناير، ثم تعدّ كل إدارة جزءها.')}</p>
+      <p className="sub">{T('Pick how far ahead to budget: the short run is one year, the mid run three. Every department then prepares its part, month by month.', 'اختر مدى الميزانية: المدى القصير سنة واحدة والمتوسط ثلاث سنوات. ثم تعدّ كل إدارة جزءها شهرًا بشهر.')}</p>
+      <div className="seg" role="group" aria-label={T('Horizon', 'المدى')} style={{ marginBottom: 12 }}>
+        {([[12, T('1 year (short run)', 'سنة (قصير)')], [24, T('2 years', 'سنتان')], [36, T('3 years (mid run)', '3 سنوات (متوسط)')]] as Array<[number, string]>).map(([m, l]) => <button key={m} type="button" aria-pressed={f.months === m} onClick={() => setF({ ...f, months: m })}>{l}</button>)}
+      </div>
       <div className="bgt-form">
         <label className="field"><span>{T('Name', 'الاسم')}</span><input value={f.name} onChange={(x) => setF({ ...f, name: x.target.value })} /></label>
         <label className="field"><span>{T('First month', 'أول شهر')}</span><input type="month" value={f.startMonth} onChange={(x) => setF({ ...f, startMonth: x.target.value })} /></label>
-        <label className="field"><span>{T('Months', 'عدد الأشهر')}</span><input type="number" min={1} max={24} value={f.months} onChange={(x) => setF({ ...f, months: Number(x.target.value) })} /></label>
+        <label className="field"><span>{T('Months', 'عدد الأشهر')}</span><input type="number" min={1} max={36} value={f.months} onChange={(x) => setF({ ...f, months: Number(x.target.value) })} /></label>
         <label className="field"><span>{T('Departments submit by', 'تسليم الإدارات بحلول')}</span><input type="date" value={f.deadline} onChange={(x) => setF({ ...f, deadline: x.target.value })} /></label>
       </div>
       <div className="actions"><button type="button" className="btn" onClick={() => api<{ id: string }>('POST', '/api/budget/cycles', { ...f, deadline: f.deadline || null }).then((r) => onDone(r.id)).catch((x) => setE(err(x.code)))}>{T('Open the round', 'فتح الدورة')}</button>{e && <span className="msg err">{e}</span>}</div>

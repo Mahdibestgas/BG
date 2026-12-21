@@ -151,3 +151,20 @@ test('explorer: weeks add back to every month, every view adds up to the same to
   assert.equal(addUp(pivot(rows, ['dept'], 'net', 'month', keys).total), 10592.04);
   assert.equal(filterRows(rows, { region: 'riyadh', branch: 'n' }).length, 3); assert.equal(filterRows(rows, { branch: '-' }).length, 1);
 });
+
+test('horizon: a round can run 1, 2 or 3 years; 36 months is allowed and 37 is not', async () => {
+  const { monthKeys, MAX_MONTHS, consolidate, KSA_LPG, cleanSubmission, KSA_HR_DEFAULTS } = await import('../src/index');
+  assert.equal(MAX_MONTHS, 36, 'mid run is three years');
+  for (const yrs of [1, 2, 3]) {
+    const n = yrs * 12, keys = monthKeys('2027-01', n);
+    assert.equal(keys.length, n);
+    assert.equal(keys[0], '2027-01'); assert.equal(keys[n - 1], monthKeys('2027-01', n)[n - 1]);
+  }
+  assert.throws(() => monthKeys('2027-01', 37), /invalid_months/);
+  assert.throws(() => monthKeys('2027-01', 0), /invalid_months/);
+  // a 36-month submission cleans and consolidates (quarters derive from n, so 12 quarters)
+  const regions = KSA_LPG.regions.map((r) => r.id);
+  const body = cleanSubmission({ positions: [], lines: [{ id: 'a', item: 'op_rent', region: 'riyadh', desc: '', amounts: new Array(36).fill(1000) }] }, { pack: KSA_LPG, dept: 'operations', months: 36, regions, params: KSA_HR_DEFAULTS });
+  const c = consolidate(KSA_LPG, monthKeys('2027-01', 36), [{ dept: 'operations', body }]);
+  assert.equal(c.months.length, 36); assert.equal(c.total.opex.length, 36);
+});

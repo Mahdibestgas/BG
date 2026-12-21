@@ -45,7 +45,8 @@ export interface Position {
 }
 export interface SubmissionBody { lines: Line[]; positions: Position[]; study?: Study; plan?: DeptPlan }
 
-export const MAX_LINES = 600, MAX_POSITIONS = 300, MAX_MONTHS = 24;
+// A round can run up to three years, so a company can budget the short run (1 year) and the mid run (3 years).
+export const MAX_LINES = 600, MAX_POSITIONS = 300, MAX_MONTHS = 36;
 const ID = /^[A-Za-z0-9_-]{1,40}$/;
 const round2 = (x: number) => Math.round(x * 100) / 100;
 
