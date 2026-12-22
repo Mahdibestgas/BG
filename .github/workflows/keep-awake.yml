@@ -23,6 +23,6 @@ jobs:
         run: |
           end=$(( $(date +%s) + 350 * 60 ))
           while [ "$(date +%s)" -lt "$end" ]; do
-            curl -sS --retry 3 --retry-delay 20 --max-time 90 -o /dev/null -w "$(date -u +%H:%M) %{http_code} in %{time_total}s\n" https://bestgas-budgeting.onrender.com/api/auth/config || echo "$(date -u +%H:%M) no answer"
+            curl -sS --retry 3 --retry-delay 20 --max-time 90 -o /dev/null -w "$(date -u +%H:%M) %{http_code} in %{time_total}s\n" https://bestgas-budgeting.onrender.com/api/health || echo "$(date -u +%H:%M) no answer"
             sleep 300
           done

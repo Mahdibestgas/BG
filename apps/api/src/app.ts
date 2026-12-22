@@ -12,6 +12,7 @@ import { BudgetController } from './budget.controller';
 import { MembersController } from './members.controller';
 import { BackupMailer, PlatformController } from './backup';
 import { DocsController } from './openapi';
+import { HealthController } from './health.controller';
 import { Db } from './db';
 import { AuthGuard, ErrorFilter } from './http';
 import { PlansController } from './plans.controller';
@@ -19,7 +20,7 @@ import { RateLimitGuard } from './ratelimit';
 import { AuditController, TenantController } from './tenant.controller';
 
 @Module({
-  controllers: [PlatformController, AuthController, PlansController, TenantController, AuditController, ApiKeysController, DocsController, Auth2Controller, MembersController, BudgetController],
+  controllers: [PlatformController, AuthController, PlansController, TenantController, AuditController, ApiKeysController, DocsController, HealthController, Auth2Controller, MembersController, BudgetController],
   providers: [Db, BackupMailer, { provide: APP_GUARD, useClass: RateLimitGuard }, { provide: APP_GUARD, useClass: AuthGuard }, { provide: APP_FILTER, useClass: ErrorFilter }]
 })
 class AppModule {}
