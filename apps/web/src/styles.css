@@ -1475,7 +1475,7 @@ dialog.dx::backdrop { background: rgba(18, 24, 19, .42); animation: dx-fade .2s 
 .dx-path button:disabled { color: var(--ink); font-weight: 600; cursor: default; }
 .dx-path button + button::before { content: "/"; margin-inline: 8px; color: var(--ink2); font-weight: 400; }
 .dx-x { flex: none; width: 36px; height: 36px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 50%; background: none; color: var(--ink); cursor: pointer; } .dx-x:hover { background: var(--hover); }
-.dx-fig { animation: dx-fade .28s ease-out; } .dx-fig b { display: block; font-size: 34px; line-height: 1.15; font-weight: 650; letter-spacing: -.02em; }
+.dx-fig { animation: dx-fade .28s ease-out; } .dx-fig b { display: block; width: fit-content; font-size: 34px; line-height: 1.15; font-weight: 650; letter-spacing: -.02em; }
 .dx-gap { margin: 12px 0 0; padding: 10px 12px; border-radius: var(--r-md); background: var(--warn-bg); font-size: 13px; }
 .dx-bars { display: flex; align-items: flex-end; gap: 2px; height: 84px; margin-top: 18px; border-bottom: 1px solid var(--line-strong); }
 .dx-bars button { flex: 1; min-width: 0; height: 100%; display: flex; align-items: flex-end; justify-content: center; border: 0; padding: 0; background: none; cursor: pointer; border-radius: 4px 4px 0 0; } .dx-bars button:hover { background: var(--hover); }
@@ -1509,3 +1509,8 @@ dialog.dx::backdrop { background: rgba(18, 24, 19, .42); animation: dx-fade .2s 
 .tk-a { margin-top: 12px; } .tk-e { margin-top: 12px; align-items: end; }
 .tk-who { border: 0; margin: 6px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 20px; } .tk-who legend { font-size: 12.5px; font-weight: 500; margin-bottom: 4px; }
 .tk-c { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; } .tk-c li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 13px; } .tk-board td { vertical-align: top; } .tk-dept { margin: 0 0 20px; } .tk-dept .tk-l { border-block: 0; }
+
+/* a three-year figure can reach billions: it shrinks to its card and never breaks across lines */
+.bgt .an-kpi { container-type: inline-size; } .bgt .an-kpi .v { white-space: nowrap; font-size: clamp(15px, 11.5cqi, 24px); }
+html:has(dialog.dx[open]) { overflow: hidden; }
+a.btn, a.btn:hover { text-decoration: none; }

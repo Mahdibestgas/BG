@@ -67,6 +67,8 @@ function Panel({ spec, onClose }: { spec: DrillSpec; onClose: () => void }) {
   const dim = pick && next.includes(pick) ? pick : next[0];
   const total = drillTotal(here, range), values = useMemo(() => drillValues(here), [here]);
   const groups = useMemo(() => (dim && !bottom ? drillGroup(here, dim, range).filter((g) => g.total || range[0] === full[0] && range[1] === full[1]) : []), [here, dim, bottom, range, full]);
+  // a share of the total means nothing when some parts add and others take away
+  const mixed = groups.some((g) => g.total < 0) && groups.some((g) => g.total > 0);
   const max = Math.max(1, ...groups.map((g) => Math.abs(g.total))), shown = showAll ? groups : groups.slice(0, 40);
   const one = range[0] === range[1] && N > 1, whole = range[0] === full[0] && range[1] === full[1];
   const rangeLabel = one ? spec.periods[range[0]] : N > 1 ? spec.periods[range[0]] + ' – ' + spec.periods[range[1]] : '';
@@ -96,7 +98,7 @@ function Panel({ spec, onClose }: { spec: DrillSpec; onClose: () => void }) {
         {leaves && <>
           <div className="dx-fig" key={path.length + '|' + range.join()}><b className="num">{m(total)}</b><span className="sub">SAR{rangeLabel ? ' · ' + rangeLabel : ''}{!whole && <> · <button type="button" className="link" onClick={() => setRange(full)}>{T('show the whole period', 'اعرض الفترة كاملة')}</button></>}</span></div>
           {spec.sub && !path.length && <p className="sub">{spec.sub}</p>}
-          {Math.abs(gap) > 1 && <p className="dx-gap">{T(`The screen shows ${m(spec.value!)}; the lines below add up to ${m(total)}, a difference of ${m(gap)}.`, `تعرض الشاشة ${m(spec.value!)}، ومجموع السطور أدناه ${m(total)}، بفارق ${m(gap)}.`)}</p>}
+          {Math.abs(gap) > 5 && <p className="dx-gap">{T(`The screen shows ${m(spec.value!)}; the lines below add up to ${m(total)}, a difference of ${m(gap)}.`, `تعرض الشاشة ${m(spec.value!)}، ومجموع السطور أدناه ${m(total)}، بفارق ${m(gap)}.`)}</p>}
           {N > 1 && here.length > 0 && <div className="dx-bars" role="group" aria-label={T('Pick a period', 'اختر فترة')}>
             {values.map((v, i) => <button type="button" key={i} aria-pressed={one && range[0] === i} className={(i >= range[0] && i <= range[1] ? 'in' : '') + (v < 0 ? ' neg' : '')} title={spec.periods[i] + ' · ' + m(v)} aria-label={spec.periods[i] + ' ' + m(v)} onClick={() => setRange(one && range[0] === i ? full : [i, i])}><i style={{ height: Math.max(v ? 4 : 0, (Math.abs(v) / peak) * 100) + '%' }} /></button>)}
           </div>}
@@ -107,7 +109,7 @@ function Panel({ spec, onClose }: { spec: DrillSpec; onClose: () => void }) {
             <div className="dx-by"><span className="sub">{T('Break down by', 'التقسيم حسب')}</span>
               <div className="seg" role="group" aria-label={T('Break down by', 'التقسيم حسب')}>{next.map((d) => <button type="button" key={d} aria-pressed={d === dim} onClick={() => { setPick(d); setShowAll(false); }}>{spec.dims.find((x) => x.id === d)?.label}</button>)}</div></div>
             <ul className="dx-list">{shown.map((g) => <li key={g.id}><button type="button" onClick={() => { setPath([...path, { dim, id: g.id, label: g.label }]); setPick(null); setShowAll(false); }}>
-              <span className="n">{g.label}{g.count > 1 && <small>{T(`${g.count} lines`, `${g.count} سطور`)}</small>}</span><b className="num">{acc(g.total)}</b><span className="p sub">{total ? ((g.total / total) * 100).toFixed(1) + '%' : ''}</span>
+              <span className="n">{g.label}{g.count > 1 && <small>{T(`${g.count} lines`, `${g.count} سطور`)}</small>}</span><b className="num">{acc(g.total)}</b><span className="p sub">{total && !mixed ? ((g.total / total) * 100).toFixed(1) + '%' : ''}</span>
               <i className={g.total < 0 ? 'neg' : ''} style={{ width: (Math.abs(g.total) / max) * 100 + '%' }} /></button></li>)}</ul>
             {groups.length > shown.length && <button type="button" className="link" onClick={() => setShowAll(true)}>{T(`Show all ${groups.length}`, `اعرض الكل (${groups.length})`)}</button>}
           </>}

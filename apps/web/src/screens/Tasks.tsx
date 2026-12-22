@@ -70,7 +70,7 @@ function TaskCard({ t, dept, cycleId, deptStatus, canAssign, people, onChange }:
         {active && t.mine && t.status === 'open' && t.kind !== 'review' && <button type="button" className="btn ghost" disabled={busy} onClick={() => act({ status: 'doing' })}>{T('Start', 'ابدأ')}</button>}
         {active && t.canAct && t.kind === 'task' && <button type="button" className="btn" disabled={busy} onClick={() => act({ status: 'done' })}>{T('Mark done', 'تمت')}</button>}
         {t.status === 'done' && t.canAct && t.kind === 'task' && <button type="button" className="link" disabled={busy} onClick={() => act({ status: 'open' })}>{T('Reopen', 'إعادة فتح')}</button>}
-        {canAssign && active && <button type="button" className="link" onClick={() => setEdit(!edit)}>{edit ? T('Close', 'إغلاق') : T('Change', 'تغيير')}</button>}
+        {canAssign && active && <button type="button" className="link" onClick={() => setEdit(!edit)}>{edit ? T('Close', 'إغلاق') : T('Edit task', 'تعديل المهمة')}</button>}
         {msg && <span className="msg err">{msg}</span>}
       </div>
       {edit && <EditTask t={t} people={people} busy={busy} onSave={act} />}

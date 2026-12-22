@@ -57,7 +57,7 @@ export function VarianceScreen() {
         values: [(which === 'gap' ? r.actual - r.forecast : r[which]) * (balance && r.section === 'payments' ? -1 : 1)],
         facts: [[T('Forecast', 'المتوقع'), acc(r.forecast)], [T('Actual', 'الفعلي'), acc(r.actual)]] as Array<[string, string]>
       })),
-      ...(balance && which !== 'forecast' ? ([[T('Owner money in', 'وارد من المالك'), v!.notInPlan.ownerIn], [T('Owner money out', 'صادر للمالك'), -v!.notInPlan.ownerOut], [T('Internal transfers', 'تحويلات داخلية'), v!.notInPlan.internal]] as Array<[string, number]>).filter((x) => x[1]).map(([l, x]) => ({ by: { flow: { id: 'out', label: T('Outside the plan', 'خارج الخطة') }, cat: { id: l, label: l } }, values: [x] })) : [])
+      ...(balance && which !== 'forecast' ? ([[T('Owner money in', 'وارد من المالك'), v!.notInPlan.ownerIn], [T('Owner money out', 'صادر للمالك'), v!.notInPlan.ownerOut], [T('Internal transfers', 'تحويلات داخلية'), v!.notInPlan.internal]] as Array<[string, number]>).filter((x) => x[1]).map(([l, x]) => ({ by: { flow: { id: 'out', label: T('Outside the plan', 'خارج الخطة') }, cat: { id: l, label: l } }, values: [x] })) : [])
     ], link: { to: '/cash-flow', label: T('Open the cash flow ledger', 'فتح سجل التدفق النقدي') }
   });
   const kpis: Array<[string, number]> = [[T('Opening cash', 'الرصيد الافتتاحي'), v.opening], [T('Forecast closing', 'الإقفال المتوقع'), v.forecastClose], [T('Actual closing', 'الإقفال الفعلي'), v.actualClose], [T('Actual vs forecast', 'الفعلي مقابل المتوقع'), closeGap]];
