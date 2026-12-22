@@ -345,3 +345,12 @@ test('auth flow: invitations, owner-issued reset, two-factor, member management'
   assert.equal((await O.call('DELETE', `/api/members/${viewer.accountId}`)).status, 200);
   assert.equal((await T.call('GET', '/api/plans')).status, 401, 'a removed member is out immediately');
 });
+
+test('sleeping database: monitors never query it, and stale connections are replaced', async () => {
+  const c = new Client();
+  for (const p of ['/api/health', '/api/healthz']) { const r = await c.call('GET', p); assert.equal(r.status, 200); assert.equal(r.body.db, undefined, p + ' says nothing about the database, because it does not ask'); }
+  assert.equal((await c.call('GET', '/api/health/db')).body.db, true);
+  const { sleepSafe } = await import('../src/db');
+  const u = new URL(sleepSafe('postgresql://a:b@h/d?sslmode=require&connect_timeout=9'));
+  assert.equal(u.searchParams.get('max_idle_connection_lifetime'), '60'); assert.equal(u.searchParams.get('connect_timeout'), '9'); assert.equal(u.searchParams.get('sslmode'), 'require');
+});

@@ -9,7 +9,7 @@ services:
     region: frankfurt
     dockerfilePath: ./Dockerfile
     dockerContext: .
-    healthCheckPath: /api/auth/config
+    healthCheckPath: /api/health
     autoDeploy: true
     envVars:
       - key: NODE_ENV

@@ -1,25 +1,23 @@
-import { Controller, Get, Inject, Header } from '@nestjs/common';
+import { Controller, Get, Header, Inject, Res } from '@nestjs/common';
 import type { Response } from 'express';
-import { Res } from '@nestjs/common';
 import { Db } from './db';
 import { Public } from './http';
 
 /**
- * A public, unauthenticated liveness check. A free uptime monitor (UptimeRobot, cron-job.org, …) pings this
- * every few minutes: the request keeps the free web service awake, and the SELECT 1 keeps the database warm,
- * so neither idle-sleeps. Returns 200 when the database answers, 503 otherwise. No company data is exposed.
+ * Public checks, no company data. Monitors ping /api/health every few minutes to keep the free web service awake;
+ * it must never query the database, or the free database could not sleep and would use up its monthly hours.
+ * /api/health/db is for a person who wants to know whether the database answers: do not put a monitor on it.
  */
 @Controller('api')
 export class HealthController {
   constructor(@Inject(Db) private readonly db: Db) {}
 
-  @Public() @Get('health') @Header('Cache-Control', 'no-store')
-  async health(@Res() res: Response) {
-    const db = await this.db.ping();
-    res.status(db ? 200 : 503).json({ ok: db, service: 'cf13-api', db, time: new Date().toISOString() });
-  }
+  @Public() @Get(['health', 'healthz']) @Header('Cache-Control', 'no-store')
+  health() { return { ok: true, service: 'cf13-api', time: new Date().toISOString() }; }
 
-  // a second name some monitors and platforms expect
-  @Public() @Get('healthz') @Header('Cache-Control', 'no-store')
-  async healthz(@Res() res: Response) { return this.health(res); }
+  @Public() @Get('health/db') @Header('Cache-Control', 'no-store')
+  async database(@Res() res: Response) {
+    const db = await this.db.ping();
+    res.status(db ? 200 : 503).json({ ok: db, db, time: new Date().toISOString() });
+  }
 }

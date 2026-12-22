@@ -68,12 +68,15 @@ export class AuthController {
    * Public sign-up. On the live server it is open only for the very first account (the system owner); after that
    * only the system owner adds companies, from the Companies page. CF13_SIGNUP=off closes it, =open opens it to all.
    */
+  private hasAccounts = false;
   private async signupOpen() {
     const v = process.env.CF13_SIGNUP;
     if (v === 'off') return false;
     if (v === 'open') return true;
     if (process.env.NODE_ENV !== 'production') return true;
-    return (await this.db.account.count()) === 0;
+    // the host's health check and the sign-in page ask this all day: once an account exists, stop asking the database
+    if (!this.hasAccounts) this.hasAccounts = (await this.db.account.count()) > 0;
+    return !this.hasAccounts;
   }
 
   /** A new company signs up: its own space, its owner, and a starter plan of demo figures. */
