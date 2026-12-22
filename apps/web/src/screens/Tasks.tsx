@@ -100,7 +100,7 @@ function HandOut({ d, cycleId, left, onDone }: { d: Data; cycleId: string; left:
   return (
     <section className="card tk-out">
       <h2>{T('Hand out the round', 'توزيع مهام الدورة')}</h2>
-      <p className="sub">{T(`Gives ${left} ${left === 1 ? 'department' : 'departments'} the task of preparing its budget, and the people you pick the task of reviewing it. Work already handed out stays as it is.`, `يكلّف ${left} من الإدارات بإعداد ميزانيتها، ومن تختارهم بمراجعتها. والمهام الموزعة سابقًا تبقى كما هي.`)}</p>
+      <p className="sub">{T(`Asks ${left} ${left === 1 ? "department" : "departments"} to prepare a budget, and the people you pick to review each one. Work already handed out stays as it is.`, `يكلّف ${left} من الإدارات بإعداد ميزانيتها، ومن تختارهم بمراجعتها. والمهام الموزعة سابقًا تبقى كما هي.`)}</p>
       <div className="bgt-form">
         <label className="field"><span>{T('Departments submit by', 'تسليم الإدارات بحلول')}</span><input type="date" value={prepareBy} onChange={(e) => setP(e.target.value)} /></label>
         <label className="field"><span>{T('Reviews signed by', 'توقيع المراجعات بحلول')}</span><input type="date" value={reviewBy} min={prepareBy || undefined} onChange={(e) => setR(e.target.value)} /></label>
