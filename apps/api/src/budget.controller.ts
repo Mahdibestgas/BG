@@ -6,7 +6,7 @@ import { DEFAULT_THEME, type Theme } from '@cf13/theme';
 import { budgetWorkbook, type ExportInput } from './budgetExport';
 import { imageInfo } from './xlsx';
 import {
-  BudgetError, budgetToCashPlan, cleanActuals, cleanCommentary, cleanParams, EXPLAIN_RULE, lineToDate, cleanRegions, cleanSubmission, consolidate, DEFAULT_PARAMS, deptOf, exploreRows, filterRows, itemOf, monthKeys, packOf, readiness, sum, varianceRows,
+  BudgetError, budgetToCashPlan, cleanActuals, cleanCommentary, cleanParams, cleanTargets, targetsForDept, type Targets, EXPLAIN_RULE, lineToDate, cleanRegions, cleanSubmission, consolidate, DEFAULT_PARAMS, deptOf, exploreRows, filterRows, itemOf, monthKeys, packOf, readiness, sum, varianceRows,
   type CityDef, type ExploreEntry, type HrParams, type Pack, type SubmissionBody
 } from '@cf13/budget';
 import { Prisma } from '@prisma/client';
@@ -64,8 +64,18 @@ export class BudgetController {
       pack, version: s?.version ?? 0,
       regions: (s?.regions as CityDef[] | undefined) ?? (pack.regions as CityDef[]),
       params: s ? cleanParams(s.params) : DEFAULT_PARAMS,
-      guidance: (s?.guidance as Guidance | null | undefined) ?? null
+      // one JSON column holds both: the guide amounts (history) and, under `targets`, the business plan
+      guidance: this.guide(s?.guidance), targets: ((s?.guidance as any)?.targets as Targets | undefined) ?? null
     };
+  }
+  private guide(raw: unknown): Guidance | null {
+    const { targets: _t, ...g } = (raw ?? {}) as any;
+    return g.items && Object.keys(g.items).length ? (g as Guidance) : null;
+  }
+  private async storeGuide(tx: Tx, ctx: Ctx, s: Awaited<ReturnType<BudgetController['settings']>>, guidance: Guidance | null, targets: Targets | null) {
+    const value = (guidance || targets ? { ...(guidance ?? {}), ...(targets ? { targets } : {}) } : Prisma.DbNull) as any;
+    await tx.budgetSettings.upsert({ where: { tenantId: ctx.tenantId }, update: { guidance: value },
+      create: { tenantId: ctx.tenantId, regions: s.regions as any, params: s.params as any, guidance: value, version: 1 } });
   }
   private dept(ctx: Ctx, pack: Pack, dept: string) {
     if (!deptOf(pack, dept)) throw new AppError('not_found', 404);
@@ -103,6 +113,7 @@ export class BudgetController {
         regions: s.regions, params: s.params, settingsVersion: s.version,
         // history is guidance only: each department sees its own items; approved department figures replace it
         guidance: s.guidance ? { ...s.guidance, items: Object.fromEntries(Object.entries(s.guidance.items).filter(([k]) => items.some((i) => i.id === k))) } : null,
+        targets: s.targets && ctx.role === 'contributor' ? targetsForDept(s.pack, s.targets, ctx.department || '') : s.targets,
         cycles: cycles.map((c) => ({ id: c.id, name: c.name, startMonth: c.startMonth, months: c.months, monthKeys: monthKeys(c.startMonth, c.months), status: c.status, deadline: c.deadline, version: c.version }))
       };
     });
@@ -115,11 +126,22 @@ export class BudgetController {
       const s = await this.settings(tx);
       const g = cleanGuidance(s.pack, b);
       const value = Object.keys(g.items).length ? { ...g, updatedAt: new Date().toISOString() } : null;
-      const cur = await tx.budgetSettings.findFirst();
-      if (cur) await tx.budgetSettings.update({ where: { tenantId: ctx.tenantId }, data: { guidance: (value ?? Prisma.DbNull) as any } });
-      else await tx.budgetSettings.create({ data: { tenantId: ctx.tenantId, regions: s.regions as any, params: s.params as any, guidance: (value ?? Prisma.DbNull) as any, version: 1 } });
+      await this.storeGuide(tx, ctx, s, value, s.targets);
       await this.audit(tx, ctx, 'budget_guidance_saved', ctx.tenantId, { source: g.source, period: g.period, items: Object.keys(g.items).length });
       return { ok: true, items: Object.keys(g.items).length };
+    });
+  }
+
+  /** Load or replace the yearly targets from the business plan. An empty lines list removes them. */
+  @Put('targets') @Roles('owner', 'finance')
+  async saveTargets(@Context() ctx: Ctx, @Body() b: any) {
+    return this.db.inTenant(ctx.tenantId, async (tx) => {
+      const s = await this.settings(tx);
+      let t: Targets;
+      try { t = cleanTargets(s.pack, b); } catch (e) { return asApp(e); }
+      await this.storeGuide(tx, ctx, s, s.guidance, t.lines.length ? t : null);
+      await this.audit(tx, ctx, 'budget_targets_saved', ctx.tenantId, { source: t.source, scenario: t.scenario, years: t.years, lines: t.lines.length });
+      return { ok: true, lines: t.lines.length };
     });
   }
 

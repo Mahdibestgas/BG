@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { Loading } from '../ui/Loading';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
-import { KIND_NAMES, positionLines, type CityDef, type Consolidated, type HrParams, type Item, type Kind, type Line, type Position, type Txt } from '@cf13/budget';
+import { compareTargets, KIND_NAMES, positionLines, type Targets, type TargetKind, type CityDef, type Consolidated, type HrParams, type Item, type Kind, type Line, type Position, type Txt } from '@cf13/budget';
 import { api, ApiError } from '../api';
 import { useSession } from '../App';
 import { useI18n } from '../i18n';
@@ -16,7 +16,7 @@ interface Meta {
   you: { role: string; department: string | null };
   pack: { id: string; name: Txt; departments: Array<{ id: string; name: Txt; covers: Txt }>; allDepartments: Array<{ id: string; name: Txt }>; items: Item[] };
   regions: CityDef[]; params: HrParams; settingsVersion: number; cycles: Cycle[];
-  guidance: Guidance | null;
+  guidance: Guidance | null; targets: Targets | null;
 }
 interface Guidance { source: string; period: string; note: string; updatedAt: string; items: Record<string, number> }
 type Status = 'not_started' | 'draft' | 'submitted' | 'approved' | 'returned';
@@ -124,6 +124,7 @@ export function BudgetHome() {
 
       {owner && meta.cycles.length === 0 && <QuickStart meta={meta} onDone={(id) => { reload(); setCycleId(id); }} />}
       {!owner && meta.cycles.length === 0 && <p className="empty">{T('No budget round is open yet. The owner opens one.', 'لا توجد دورة ميزانية مفتوحة بعد. يفتحها المالك.')}</p>}
+      {(owner || s.me.role === 'finance') && <TargetsLoader meta={meta} onDone={(t) => { reload(); setMsg({ ok: true, t }); }} />}
       {(owner || s.me.role === 'finance') && <GuidanceLoader meta={meta} onDone={(t) => { reload(); setMsg({ ok: true, t }); }} />}
       {owner && <NewCycle onDone={(id) => { reload(); setCycleId(id); }} />}
       {owner && <Settings meta={meta} onDone={() => { reload(); setMsg({ ok: true, t: T('Settings saved.', 'تم حفظ الإعدادات.') }); }} />}
@@ -388,6 +389,7 @@ export function DeptBudget() {
       {tab === 'plan' && <PlanEditor plan={plan} months={d.cycle.monthKeys} editable={editable} onChange={(x) => { setPlan(x); touch(); }} />}
       {tab === 'budget' && dept === 'hr' && <Positions meta={meta} n={n} months={d.cycle.monthKeys} positions={positions} editable={editable} onChange={(p) => { setPositions(p); touch(); }} generated={generated} />}
 
+      {tab === 'budget' && meta.targets && <TargetsCard targets={{ ...meta.targets, lines: meta.targets.lines.filter((l) => l.items.every((x) => itemOf(x)?.dept === dept)) }} monthKeys={d.cycle.monthKeys} budget={all} />}
       {tab === 'budget' && <GuidanceCard meta={meta} items={items} lines={all} n={n} editable={editable}
         onUse={(ids) => { setLines([...lines, ...ids.map((id) => ({ id: uid(), item: id, region: 'company', desc: T('From guidance: ', 'من الإرشاد: ') + (meta.guidance?.source || ''), amounts: new Array(n).fill(meta.guidance!.items[id]) }))]); touch(); }} />}
       {tab === 'budget' && <section className="card" style={{ marginTop: 20 }}>
@@ -490,6 +492,67 @@ function GuidanceCard({ meta, items, lines, n, editable, onUse }: { meta: Meta; 
             <td>{editable && ev === null && <button type="button" className="link" onClick={() => onUse([i.id])}>{T('Use', 'استخدم')}</button>}</td></tr>;
         })}</tbody></table>
       {g.note && <p className="sub" style={{ marginTop: 8 }}>{g.note}</p>}
+    </section>
+  );
+}
+
+/** The business plan's yearly targets next to the budget, one block of columns per calendar year of the round. */
+function TargetsCard({ targets, monthKeys, budget, company }: { targets: Targets; monthKeys: string[]; budget: Array<{ item: string; amounts: number[] }>; company?: { itemName: (id: string) => string } }) {
+  const { lang, txt } = useI18n();
+  const T = (en: string, ar: string) => (lang === 'ar' ? ar : en);
+  if (!targets.lines.length) return null;
+  const c = compareTargets(targets, monthKeys, budget);
+  if (!c.years.length) return null;
+  const cell = (y: { year: string; target: number; budget: number }, earns: boolean) => {
+    const d = y.budget - y.target, bad = earns ? d < 0 : d > 0, pct = y.target ? Math.round((d / y.target) * 100) : null;
+    return <Fragment key={y.year}><td className="n num">{acc(y.target)}</td><td className="n num">{acc(y.budget)}</td>
+      <td className={'n num ' + (y.budget && bad && Math.abs(d) > Math.abs(y.target) * 0.05 ? 'warn-t' : '')}>{!y.budget && y.target ? <span className="sub">{T('not entered', 'لم يُدخل')}</span> : Math.abs(d) < 0.5 ? T('on target', 'مطابق') : (d > 0 ? '+' : '') + acc(d) + (pct === null ? '' : ` (${pct > 0 ? '+' : ''}${pct}%)`)}</td></Fragment>;
+  };
+  const NAMES: Record<TargetKind, string> = { revenue: T('Revenue', 'الإيرادات'), cogs: T('Cost of sales', 'تكلفة المبيعات'), opex: T('Operating costs', 'المصاريف التشغيلية'), zakat: T('Zakat', 'الزكاة'), noncash: T('Non-cash', 'غير نقدي'), capex: T('Capital spending', 'النفقات الرأسمالية'), financing: T('Financing', 'التمويل') };
+  return (
+    <section className="card guide" style={{ marginTop: 20 }}>
+      <h2>{T('Business plan targets', 'مستهدفات خطة العمل')}</h2>
+      <p className="sub">{targets.source}{targets.scenario ? ' · ' + targets.scenario : ''} · {T('SAR a year, excluding VAT.', 'بالريال سنويًا وبدون ضريبة.')}{c.ebitda.some((y) => y.months < 12) ? ' ' + T('A year the round covers in part shows that share of the target.', 'السنة التي تغطيها الدورة جزئيًا يظهر لها جزء مقابل من المستهدف.') : ''}</p>
+      <div className="khz-scroll"><table className="tbl guide-tbl">
+        <thead><tr><th rowSpan={2}>{T('Plan line', 'بند الخطة')}</th>{c.years.map((y) => <th key={y} colSpan={3} className="n">{y}</th>)}</tr>
+          <tr>{c.years.map((y) => <Fragment key={y}><th className="n">{T('Target', 'المستهدف')}</th><th className="n">{T('Budget', 'الميزانية')}</th><th className="n">{T('Difference', 'الفرق')}</th></Fragment>)}</tr></thead>
+        <tbody>{c.rows.map((x) => <tr key={x.id}><td style={{ minWidth: 190 }}>{txt(x.name)}<div className="sub">{NAMES[x.kind]}</div></td>{x.years.map((y) => cell(y, x.kind === 'revenue'))}</tr>)}
+          {company && <tr><td><b>{T('EBITDA (before zakat)', 'الأرباح قبل الفوائد والزكاة والإهلاك')}</b></td>{c.ebitda.map((y) => cell(y, true))}</tr>}</tbody></table></div>
+      {company && c.outside.length > 0 && <p className="sub" style={{ marginTop: 8 }}>{T('Budgeted but not in the plan, so not counted above: ', 'في الميزانية وليست في الخطة، لذا لا تُحتسب أعلاه: ')}{c.outside.map(company.itemName).join(lang === 'ar' ? '، ' : ', ')}</p>}
+      {company && targets.note && <p className="sub" style={{ marginTop: 8 }}>{targets.note}</p>}
+    </section>
+  );
+}
+
+/** Owner and finance load the yearly targets file made from the business plan. */
+function TargetsLoader({ meta, onDone }: { meta: Meta; onDone: (t: string) => void }) {
+  const { lang, err } = useI18n();
+  const T = (en: string, ar: string) => (lang === 'ar' ? ar : en);
+  const [busy, setBusy] = useState(false), [msg, setMsg] = useState('');
+  const t = meta.targets;
+  async function send(body: object, done: string) {
+    setBusy(true); setMsg('');
+    try { await api('PUT', '/api/budget/targets', body); onDone(done); }
+    catch (e) { setMsg(err(e instanceof ApiError ? e.code : 'network')); }
+    finally { setBusy(false); }
+  }
+  async function pick(file: File | undefined) {
+    if (!file) return;
+    let body: unknown;
+    try { body = JSON.parse(await file.text()); } catch { setMsg(T('That file is not a targets file (JSON).', 'هذا الملف ليس ملف مستهدفات (JSON).')); return; }
+    await send(body as object, T('Targets loaded. They now show next to every budget.', 'تم تحميل المستهدفات، وتظهر الآن بجانب كل ميزانية.'));
+  }
+  return (
+    <section className="card" style={{ marginTop: 20 }}>
+      <h2>{T('Business plan targets', 'مستهدفات خطة العمل')}</h2>
+      <p className="sub">{t ? T(`Loaded: ${t.source}, ${t.years[0]}–${t.years[t.years.length - 1]}, ${t.lines.length} lines. `, `محمّل: ${t.source}، ${t.years[0]}–${t.years[t.years.length - 1]}، ${t.lines.length} بندًا. `) : T('None loaded. ', 'لا توجد مستهدفات. ')}
+        {T('Yearly amounts shown next to the budgets. Department heads see only the lines that belong entirely to them.', 'مبالغ سنوية تظهر بجانب الميزانيات. لا يرى مدير الإدارة إلا البنود التي تخص إدارته بالكامل.')}</p>
+      <div className="actions">
+        <label className="btn ghost" style={{ cursor: busy ? 'wait' : 'pointer' }}>{t ? T('Replace targets file', 'استبدال ملف المستهدفات') : T('Load targets file', 'تحميل ملف المستهدفات')}
+          <input type="file" accept=".json,application/json" hidden disabled={busy} onChange={(e) => { pick(e.target.files?.[0]); e.target.value = ''; }} /></label>
+        {t && <button type="button" className="link danger" disabled={busy} onClick={() => send({ ...t, lines: [] }, T('Targets removed.', 'تمت إزالة المستهدفات.'))}>{T('Remove', 'إزالة')}</button>}
+        {msg && <span className="msg err">{msg}</span>}
+      </div>
     </section>
   );
 }
@@ -929,6 +992,7 @@ export function CompanyBudget() {
           <button type="button" className="btn ghost" onClick={() => nav('/budget')}>{T('Departments', 'الإدارات')}</button>
         </div>
       </div>
+      {meta.targets && <TargetsCard targets={meta.targets} monthKeys={keys} budget={b.byItem} company={{ itemName: iName }} />}
       <div className="an-kpis">
         <div className="an-kpi t-rec"><span className="l">{T('Revenue', 'الإيرادات')}</span><span className="v num"><CountUp value={b.kpi.revenue} format={m} /></span></div>
         <div className="an-kpi t-brand"><span className="l">{T('Gross profit', 'مجمل الربح')}</span><span className="v num"><CountUp value={b.kpi.grossProfit} format={m} /></span><span className="s">{b.kpi.revenue ? ((b.kpi.grossProfit / b.kpi.revenue) * 100).toFixed(1) + '%' : '–'}</span></div>

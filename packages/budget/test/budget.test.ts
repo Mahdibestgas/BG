@@ -168,3 +168,18 @@ test('horizon: a round can run 1, 2 or 3 years; 36 months is allowed and 37 is n
   const c = consolidate(KSA_LPG, monthKeys('2027-01', 36), [{ dept: 'operations', body }]);
   assert.equal(c.months.length, 36); assert.equal(c.total.opex.length, 36);
 });
+
+test('targets: yearly plan lines are checked, compared per calendar year, and split by department', async () => {
+  const { cleanTargets, compareTargets, targetsForDept, monthKeys, KSA_LPG } = await import('../src/index');
+  const L = (id: string, kind: string, items: string[], amounts: number[]) => ({ id, name: { en: id }, kind, items, amounts });
+  const raw = { source: 'Plan', years: ['2027', '2028'], lines: [L('sales', 'revenue', ['sa_branch_cash', 'sa_branch_pos'], [1200, 2400]), L('rent', 'opex', ['op_rent'], [120, 240]), L('mixed', 'opex', ['op_fuel', 'st_fuel'], [12, 12]), L('zakat', 'zakat', ['fa_zakat'], [5, 5])] };
+  const t = cleanTargets(KSA_LPG, raw);
+  const c = compareTargets(t, monthKeys('2027-07', 12), [{ item: 'sa_branch_cash', amounts: new Array(12).fill(100) }, { item: 'op_rent', amounts: new Array(12).fill(10) }, { item: 'mk_digital', amounts: new Array(12).fill(1) }]);
+  assert.deepEqual(c.years, ['2027', '2028']);
+  assert.deepEqual(c.rows[0].years.map((y) => [y.months, y.target, y.budget]), [[6, 600, 600], [6, 1200, 600]], 'half of each year');
+  assert.deepEqual(c.ebitda.map((y) => [y.target, y.budget]), [[534, 540], [1074, 540]], 'zakat stays out of EBITDA');
+  assert.deepEqual(c.outside, ['mk_digital']);
+  assert.deepEqual(targetsForDept(KSA_LPG, t, 'operations').lines.map((l) => l.id), ['rent'], 'a line shared with another department is hidden');
+  for (const bad of [{ ...raw, source: '' }, { ...raw, years: ['2027', '2027'] }, { ...raw, years: ['27', '2028'] }, { ...raw, lines: [L('a', 'opex', ['nope'], [1, 1])] }, { ...raw, lines: [L('a', 'opex', ['op_rent'], [1])] }, { ...raw, lines: [L('a', 'opex', ['op_rent'], [-1, 1])] }, { ...raw, lines: [L('a', 'opex', ['op_rent'], [1, 1]), L('b', 'opex', ['op_rent'], [1, 1])] }, { ...raw, lines: [L('a', 'magic', ['op_rent'], [1, 1])] }, { ...raw, lines: [null] }])
+    assert.throws(() => cleanTargets(KSA_LPG, bad), (e: any) => e.name !== 'TypeError' && !!e.code);
+});

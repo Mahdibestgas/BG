@@ -378,3 +378,24 @@ test('backup: only the system owner downloads it; it holds the company and its b
     assert.ok(!/passwordHash|password_hash/.test(JSON.stringify(doc)), 'no password hashes');
   } finally { process.env.CF13_PLATFORM_OWNERS = prev; }
 });
+
+test('targets: owner loads them, a head sees only lines fully their own, guidance and targets do not erase each other', async () => {
+  const line = (id: string, items: string[]) => ({ id, name: { en: id, ar: id }, kind: 'opex', items, amounts: [100, 200] });
+  const body = { source: 'Plan', scenario: 'Base', years: ['2027', '2028'], lines: [line('rent', ['op_rent']), line('people', ['hr_salaries']), line('mixed', ['op_fuel', 'st_fuel'])] };
+  assert.equal((await HR.call('PUT', '/api/budget/targets', body)).status, 403, 'a head cannot load targets');
+  assert.equal((await O.call('PUT', '/api/budget/targets', { ...body, lines: [line('x', ['no_such'])] })).status, 400);
+  assert.equal((await O.call('PUT', '/api/budget/targets', { ...body, lines: [null] })).status, 400);
+  assert.equal((await O.call('PUT', '/api/budget/targets', body)).status, 200);
+  const meta = async (who: typeof O) => (await who.call('GET', '/api/budget/meta')).body;
+  assert.equal((await meta(O)).guidance, null, 'targets alone are not guidance');
+  assert.equal((await O.call('PUT', '/api/budget/guidance', { source: 'Bank', items: { op_rent: 5 } })).status, 200);
+  let m = await meta(O);
+  assert.equal(m.targets.lines.length, 3, 'guidance keeps the targets'); assert.equal(m.guidance.items.op_rent, 5); assert.equal(m.guidance.targets, undefined);
+  assert.deepEqual((await meta(HR)).targets.lines.map((l: any) => l.id), ['people']);
+  assert.ok(!JSON.stringify((await meta(HR)).guidance ?? {}).includes('mixed'), 'nothing leaks through guidance');
+  assert.deepEqual((await meta(OPS)).targets.lines.map((l: any) => l.id), ['rent']);
+  assert.equal((await meta(X)).targets, null, 'another company sees none');
+  assert.equal((await O.call('PUT', '/api/budget/targets', { ...body, lines: [] })).status, 200);
+  m = await meta(O); assert.equal(m.targets, null); assert.equal(m.guidance.items.op_rent, 5, 'removing targets keeps guidance');
+  assert.equal((await O.call('PUT', '/api/budget/guidance', { source: 'x', items: {} })).status, 200);
+});
