@@ -35,6 +35,7 @@ export async function buildBackup(db: Db, accountId: string) {
         budgetSubmissions: await tx.budgetSubmission.findMany(),
         budgetActuals: await tx.budgetActual.findMany(),
         budgetComments: await tx.budgetComment.findMany(),
+        budgetTasks: await tx.budgetTask.findMany(),
         members: members.map((m) => ({ role: m.role, department: m.department, since: m.createdAt, name: m.account.name, email: m.account.email, language: m.account.language })),
         audit: await tx.auditEntry.findMany({ orderBy: { at: 'desc' }, take: 5000 })
       };

@@ -3,6 +3,10 @@
 // for people who ask for reduced motion. Department colours: the validated 7-slot palette, assigned in fixed order.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { acc } from '../format';
+import { Num } from './Drill';
+
+/** Makes a chart mark open its figure, by mouse or keyboard. */
+const pickable = (on: (() => void) | undefined, label: string) => (on ? { onClick: on, onKeyDown: (e: { key: string }) => { if (e.key === 'Enter') on(); }, tabIndex: 0, role: 'button', 'aria-label': label, style: { cursor: 'pointer' } } : {});
 
 const sum = (a: number[]) => a.reduce((t, x) => t + (x || 0), 0);
 const short = (v: number) => { const a = Math.abs(v); const s = a >= 1e6 ? (a / 1e6).toFixed(a >= 1e7 ? 0 : 1) + 'M' : a >= 1e3 ? Math.round(a / 1e3) + 'k' : String(Math.round(a)); return (v < 0 ? '−' : '') + s; };
@@ -37,7 +41,7 @@ function useWidth<T extends HTMLElement>() {
 }
 
 /** Revenue and costs side by side for every month, EBITDA as a line on the same SAR axis. */
-export function MonthColumns({ months, revenue, costs, line, labels }: { months: string[]; revenue: number[]; costs: number[]; line?: number[]; labels: { revenue: string; costs: string; line?: string } }) {
+export function MonthColumns({ months, revenue, costs, line, labels, onPick }: { onPick?: (i: number) => void; months: string[]; revenue: number[]; costs: number[]; line?: number[]; labels: { revenue: string; costs: string; line?: string } }) {
   const [ref, W] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
   const H = 240, L = 46, R = 8, T = 12, B = 26, n = months.length;
@@ -63,7 +67,7 @@ export function MonthColumns({ months, revenue, costs, line, labels }: { months:
             <rect className="r" style={{ ['--d' as any]: i * 35 + 'ms' }} x={cx(i) - bw - 1} y={y(Math.max(0, revenue[i]))} width={bw} height={Math.max(0, y(0) - y(Math.max(0, revenue[i])))} rx={3} fill="var(--rec)" opacity={hover === null || hover === i ? 1 : 0.45} />
             <rect className="r" style={{ ['--d' as any]: i * 35 + 60 + 'ms' }} x={cx(i) + 1} y={y(Math.max(0, costs[i]))} width={bw} height={Math.max(0, y(0) - y(Math.max(0, costs[i])))} rx={3} fill="var(--pay)" opacity={hover === null || hover === i ? 1 : 0.45} />
             {i % (n <= 14 ? 1 : n <= 28 ? 2 : Math.ceil(n / 12)) === 0 && <text x={cx(i)} y={H - 8} className="bc-ax" textAnchor="middle">{m}</text>}
-            <rect x={cx(i) - slot / 2} y={T} width={slot} height={H - T - B} fill="transparent" onMouseEnter={() => setHover(i)} />
+            <rect x={cx(i) - slot / 2} y={T} width={slot} height={H - T - B} fill="transparent" onMouseEnter={() => setHover(i)} {...pickable(onPick && (() => onPick(i)), m)} />
           </g>
         ))}
         {line && <path d={linePath} pathLength={1} className="bc-line an-draw" />}
@@ -75,7 +79,7 @@ export function MonthColumns({ months, revenue, costs, line, labels }: { months:
 }
 
 /** Share of a total, one slice per department, in the fixed department order. */
-export function Donut({ parts, center, sub }: { parts: Array<{ id: string; label: string; value: number; color: string }>; center: string; sub: string }) {
+export function Donut({ parts, center, sub, onPick }: { onPick?: (id: string) => void; parts: Array<{ id: string; label: string; value: number; color: string }>; center: string; sub: string }) {
   const [hover, setHover] = useState<string | null>(null);
   const tot = sum(parts.map((p) => Math.max(0, p.value)));
   const R = 70, C = 2 * Math.PI * R, gap = parts.length > 1 ? 2 : 0;
@@ -88,8 +92,7 @@ export function Donut({ parts, center, sub }: { parts: Array<{ id: string; label
         {tot > 0 && parts.filter((p) => p.value > 0).map((p, i) => {
           const len = (p.value / tot) * C;
           const el = <circle key={p.id} cx="100" cy="100" r={R} fill="none" stroke={p.color} strokeWidth={hover === p.id ? 30 : 24}
-            strokeDasharray={`${Math.max(0, len - gap)} ${C}`} strokeDashoffset={-off} transform="rotate(-90 100 100)" className="bc-slice" style={{ animationDelay: i * 60 + 'ms' }}
-            onMouseEnter={() => setHover(p.id)} onMouseLeave={() => setHover(null)} />;
+            strokeDasharray={`${Math.max(0, len - gap)} ${C}`} strokeDashoffset={-off} transform="rotate(-90 100 100)" className="bc-slice" onMouseEnter={() => setHover(p.id)} onMouseLeave={() => setHover(null)} {...pickable(onPick && (() => onPick(p.id)), p.label)} />;
           off += len;
           return el;
         })}
@@ -97,13 +100,13 @@ export function Donut({ parts, center, sub }: { parts: Array<{ id: string; label
         <text x="100" y="116" textAnchor="middle" className="bc-ds">{shown ? (tot ? ((shown.value / tot) * 100).toFixed(1) + '%' : '') : sub}</text>
       </svg>
       <ul className="bc-keys">{parts.map((p) => <li key={p.id} onMouseEnter={() => setHover(p.id)} onMouseLeave={() => setHover(null)} className={hover === p.id ? 'on' : ''}>
-        <i style={{ background: p.color }} /><span>{p.label}</span><b>{acc(p.value)}</b><em>{tot ? ((p.value / tot) * 100).toFixed(0) + '%' : '–'}</em></li>)}</ul>
+        <i style={{ background: p.color }} /><span>{p.label}</span><b><Num on={onPick && (() => onPick(p.id))}>{acc(p.value)}</Num></b><em>{tot ? ((p.value / tot) * 100).toFixed(0) + '%' : '–'}</em></li>)}</ul>
     </div>
   );
 }
 
 /** Horizontal bars, largest first: one bar per row, or a pair (revenue, costs). */
-export function HBars({ rows, labels }: { rows: Array<{ id: string; label: string; a: number; b?: number }>; labels: { a: string; b?: string } }) {
+export function HBars({ rows, labels, onPick }: { onPick?: (id: string, which: 'a' | 'b') => void; rows: Array<{ id: string; label: string; a: number; b?: number }>; labels: { a: string; b?: string } }) {
   const max = Math.max(1, ...rows.map((r) => Math.max(Math.abs(r.a), Math.abs(r.b ?? 0))));
   return (
     <div className="bc-h">
@@ -115,7 +118,7 @@ export function HBars({ rows, labels }: { rows: Array<{ id: string; label: strin
             <span className="bar" style={{ width: (Math.abs(r.a) / max) * 100 + '%', background: 'var(--rec)', animationDelay: i * 50 + 'ms' }} />
             {r.b !== undefined && <span className="bar" style={{ width: (Math.abs(r.b) / max) * 100 + '%', background: 'var(--pay)', animationDelay: i * 50 + 40 + 'ms' }} />}
           </span>
-          <span className="val">{acc(r.a)}{r.b !== undefined && <><br /><em>{acc(r.b)}</em></>}</span>
+          <span className="val"><Num on={onPick && (() => onPick(r.id, 'a'))}>{acc(r.a)}</Num>{r.b !== undefined && <><br /><em><Num on={onPick && (() => onPick(r.id, 'b'))}>{acc(r.b)}</Num></em></>}</span>
         </div>
       ))}
     </div>
@@ -170,7 +173,7 @@ export function VarianceBars({ rows, labels }: { rows: Array<{ id: string; label
 }
 
 /** Where the revenue goes: one band per destination, width = SAR, drawn in from left to right. */
-export function MoneyFlow({ source, flows, labels }: { source: { label: string; value: number }; flows: Array<{ id: string; label: string; value: number; color: string }>; labels: { share: string } }) {
+export function MoneyFlow({ source, flows, labels, onPick }: { onPick?: (id: string) => void; source: { label: string; value: number }; flows: Array<{ id: string; label: string; value: number; color: string }>; labels: { share: string } }) {
   const [ref, W] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<string | null>(null);
   const items = flows.filter((f) => f.value > 0);
@@ -199,7 +202,7 @@ export function MoneyFlow({ source, flows, labels }: { source: { label: string; 
       <svg width={W} height={H} role="img" aria-label={source.label}>
         <rect x={x0} y={bands[0]?.ly ?? 0} width={nodeW} height={Math.max(1, sum(bands.map((b) => b.h)))} rx={4} className="mf-src" />
         {bands.map((b, i) => (
-          <g key={b.id} onMouseEnter={() => setHover(b.id)} onMouseLeave={() => setHover(null)} className={'mf-band' + (hover && hover !== b.id ? ' dim' : '')} style={{ ['--d' as any]: 150 + i * 70 + 'ms' }}>
+          <g key={b.id} onMouseEnter={() => setHover(b.id)} onMouseLeave={() => setHover(null)} className={'mf-band' + (hover && hover !== b.id ? ' dim' : '')} {...pickable(onPick && (() => onPick(b.id)), b.label)} style={{ ['--d' as any]: 150 + i * 70 + 'ms', cursor: onPick ? 'pointer' : undefined }}>
             <path d={path(b)} fill={b.color} className="mf-ribbon" />
             <rect x={x1} y={b.ry} width={nodeW} height={b.h} rx={3} fill={b.color} />
             <text x={x1 + nodeW + 8} y={b.ry + b.h / 2 + 4} className="mf-lab">{b.label}</text>
@@ -207,7 +210,7 @@ export function MoneyFlow({ source, flows, labels }: { source: { label: string; 
           </g>
         ))}
       </svg>
-      <div className="mf-head"><b>{source.label}</b> <span>{acc(source.value)}</span></div>
+      <div className="mf-head"><b>{source.label}</b> <span><Num on={onPick && (() => onPick('source'))}>{acc(source.value)}</Num></span></div>
       {shown && <Tip x={(x0 + x1) / 2} y={shown.ly + shown.h / 2 - 30} w={W}><b>{shown.label}</b><span>{acc(shown.value)}</span><span>{source.value ? ((shown.value / source.value) * 100).toFixed(1) + '% ' + labels.share : ''}</span></Tip>}
     </div>
   );

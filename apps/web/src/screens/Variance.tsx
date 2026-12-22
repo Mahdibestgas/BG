@@ -4,6 +4,7 @@ import { api } from '../api';
 import { useSession } from '../App';
 import { useI18n } from '../i18n';
 import { acc, date } from '../format';
+import { Num, useDrill } from '../ui/Drill';
 
 interface Row { cat: string; section: 'receipts' | 'payments'; forecast: number; actual: number }
 interface Variance { start: string; through: string; days: number; rows: Row[]; notInPlan: { ownerIn: number; ownerOut: number; internal: number }; opening: number; forecastClose: number; actualClose: number }
@@ -18,6 +19,7 @@ export function VarianceScreen() {
   const s = useSession();
   const { lang } = useI18n();
   const T = (en: string, ar: string) => (lang === 'ar' ? ar : en);
+  const drill = useDrill();
   const [v, setV] = useState<Variance | null | undefined>(undefined);
   useEffect(() => { if (s.plan?.id) api<{ model: { variance?: Variance | null } }>('GET', `/api/plans/${s.plan.id}`).then((r) => setV(r.model?.variance || null)).catch(() => setV(null)); }, [s.plan?.id, s.plan?.version]);
   if (v === undefined) return <Loading />;
@@ -40,18 +42,31 @@ export function VarianceScreen() {
       <div className="ledger-wrap"><table className="ledger"><thead><tr><th className="lab">{T('Line', 'البند')}</th><th>{T('Forecast', 'المتوقع')}</th><th>{T('Actual', 'الفعلي')}</th><th>{T('Difference', 'الفرق')}</th><th>%</th></tr></thead>
         <tbody>
           {rows.map((r) => <tr key={r.cat}><td className="lab">{name(r.cat)}</td><td className="num">{acc(r.forecast)}</td><td className="num">{acc(r.actual)}</td><td className={'num' + (fav(r) < 0 ? ' neg' : '')}>{acc(r.actual - r.forecast)}</td><td className="num">{r.forecast > 0 ? pc(r).toFixed(0) + '%' : '–'}</td></tr>)}
-          <tr className="key"><td className="lab">{T('Total', 'الإجمالي')}</td><td className="num">{acc(ft)}</td><td className="num">{acc(at)}</td><td className="num">{acc(at - ft)}</td><td className="num">{ft > 0 ? (((at - ft) / ft) * 100).toFixed(0) + '%' : '–'}</td></tr>
+          <tr className="key"><td className="lab">{T('Total', 'الإجمالي')}</td><td className="num"><Num on={() => see(title + ' · ' + T('Forecast', 'المتوقع'), 'forecast', ft, false, rows)}>{acc(ft)}</Num></td><td className="num"><Num on={() => see(title + ' · ' + T('Actual', 'الفعلي'), 'actual', at, false, rows)}>{acc(at)}</Num></td><td className="num"><Num on={() => see(title + ' · ' + T('Difference', 'الفرق'), 'gap', at - ft, false, rows)}>{acc(at - ft)}</Num></td><td className="num">{ft > 0 ? (((at - ft) / ft) * 100).toFixed(0) + '%' : '–'}</td></tr>
         </tbody></table></div>
     </section>
   );
 
+  // forecast, actual or the difference, by category over the days that have actuals
+  const see = (title: string, which: 'forecast' | 'actual' | 'gap', value: number, balance = false, only?: Row[]) => drill({
+    title, value, dims: [...(balance ? [{ id: 'flow', label: T('Flow', 'الاتجاه') }] : []), { id: 'cat', label: T('Category', 'الفئة') }], periods: [date(v!.start, lang) + ' – ' + date(v!.through, lang)],
+    leaves: [
+      ...(balance && which !== 'gap' ? [{ by: { flow: { id: 'opening', label: T('Opening cash', 'الرصيد الافتتاحي') }, cat: { id: 'opening', label: T('Opening cash', 'الرصيد الافتتاحي') } }, values: [v!.opening] }] : []),
+      ...(only || v!.rows).map((r) => ({
+        by: { flow: { id: r.section, label: r.section === 'receipts' ? T('Receipts', 'المقبوضات') : T('Payments', 'المدفوعات') }, cat: { id: r.cat, label: name(r.cat) } },
+        values: [(which === 'gap' ? r.actual - r.forecast : r[which]) * (balance && r.section === 'payments' ? -1 : 1)],
+        facts: [[T('Forecast', 'المتوقع'), acc(r.forecast)], [T('Actual', 'الفعلي'), acc(r.actual)]] as Array<[string, string]>
+      })),
+      ...(balance && which !== 'forecast' ? ([[T('Owner money in', 'وارد من المالك'), v!.notInPlan.ownerIn], [T('Owner money out', 'صادر للمالك'), -v!.notInPlan.ownerOut], [T('Internal transfers', 'تحويلات داخلية'), v!.notInPlan.internal]] as Array<[string, number]>).filter((x) => x[1]).map(([l, x]) => ({ by: { flow: { id: 'out', label: T('Outside the plan', 'خارج الخطة') }, cat: { id: l, label: l } }, values: [x] })) : [])
+    ], link: { to: '/cash-flow', label: T('Open the cash flow ledger', 'فتح سجل التدفق النقدي') }
+  });
   const kpis: Array<[string, number]> = [[T('Opening cash', 'الرصيد الافتتاحي'), v.opening], [T('Forecast closing', 'الإقفال المتوقع'), v.forecastClose], [T('Actual closing', 'الإقفال الفعلي'), v.actualClose], [T('Actual vs forecast', 'الفعلي مقابل المتوقع'), closeGap]];
   return (
     <div className="vr">
       <div className="head"><div><h1>{T('Forecast vs actual', 'المتوقع مقابل الفعلي')}</h1>
       <p className="sub">{T(`${v.days} actual day(s): ${date(v.start, lang)} to ${date(v.through, lang)}. Amounts in SAR.`, `${v.days} يوم فعلي: من ${date(v.start, lang)} إلى ${date(v.through, lang)}. المبالغ بالريال.`)}</p></div></div>
       <div className="an-kpis" style={{ marginTop: 0 }}>
-        {kpis.map(([l, x], i) => <div key={l} className={'an-kpi an-in t-' + (i === 3 ? (x >= 0 ? 'rec' : 'pay') : 'brand')} style={{ animationDelay: i * 55 + 'ms' }}><span className="l">{l}</span><span className="v num">{acc(x)}</span></div>)}
+        {kpis.map(([l, x], i) => <div key={l} className={'an-kpi an-in t-' + (i === 3 ? (x >= 0 ? 'rec' : 'pay') : 'brand')} style={{ animationDelay: i * 55 + 'ms' }}><span className="l">{l}</span><span className="v num"><Num on={i ? () => see(l, i === 1 ? 'forecast' : i === 2 ? 'actual' : 'gap', x, true) : undefined}>{acc(x)}</Num></span></div>)}
       </div>
       <section className="card an-in" style={{ marginTop: 20 }}>
         <h2>{T('What this means', 'ماذا يعني ذلك')}</h2>

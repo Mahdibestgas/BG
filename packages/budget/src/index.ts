@@ -10,6 +10,7 @@ import { cleanPlan, cleanStudy, type DeptPlan, type Study } from './cycle';
 export * from './cycle';
 import type { CityDef } from './explore';
 export * from './explore';
+export * from './drill';
 export * from './targets';
 
 export class BudgetError extends Error {

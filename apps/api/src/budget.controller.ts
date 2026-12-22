@@ -13,9 +13,12 @@ import { Prisma } from '@prisma/client';
 import { forecast, type CoreModel } from '@cf13/engine';
 import { Db } from './db';
 import { AppError, Context, isUuid, Roles, str, type Ctx } from './http';
+import { followBudget } from './tasks.controller';
 
 type Tx = Parameters<Parameters<Db['inTenant']>[1]>[0];
 const asApp = (e: unknown): never => { if (e instanceof BudgetError) throw new AppError(e.code); throw e; };
+type Scope = 'approved' | 'latest' | 'preview';
+const scopeOf = (v: unknown): Scope => (v === 'approved' || v === 'preview' ? v : 'latest');
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 export interface Guidance { source: string; period: string; note: string; updatedAt: string; items: Record<string, number> }
@@ -284,6 +287,7 @@ export class BudgetController {
       const data = extra(last);
       const u = await tx.budgetSubmission.update({ where: { id: last.id }, data: { status: to, version: { increment: 1 }, ...data } });
       await this.audit(tx, ctx, action, last.id, { cycle: id, department: dept, revision: last.revision, ...totals(s.pack, last.body as unknown as SubmissionBody), ...('reviewComment' in data ? { comment: (data as any).reviewComment } : {}) });
+      await followBudget(tx, ctx, id, dept, to);
       return { ok: true, status: u.status, version: u.version };
     });
   }
@@ -348,7 +352,7 @@ export class BudgetController {
    * The budgets someone may look into: approved revisions, or the latest of each department (drafts included).
    * A department head only ever gets their own department, whatever the request asks for.
    */
-  private async exploreEntries(tx: Tx, ctx: Ctx, pack: Pack, cycleId: string, scope: 'approved' | 'latest', dept: string) {
+  private async exploreEntries(tx: Tx, ctx: Ctx, pack: Pack, cycleId: string, scope: Scope, dept: string) {
     const only = ctx.role === 'contributor' ? ctx.department || '' : dept;
     if (ctx.role === 'contributor' && !only) throw new AppError('forbidden', 403);
     if (only && !deptOf(pack, only)) throw new AppError('not_found', 404);
@@ -356,7 +360,9 @@ export class BudgetController {
     const depts = pack.departments.filter((d) => !only || d.id === only);
     const entries: ExploreEntry[] = [], statuses: Array<{ dept: string; status: string; revision: number | null }> = [];
     for (const d of depts) {
-      const mine = subs.filter((x) => x.department === d.id), x = scope === 'approved' ? mine.find((y) => y.status === 'approved') : mine[0];
+      const mine = subs.filter((x) => x.department === d.id), ok = mine.find((y) => y.status === 'approved');
+      // preview = what the company budget shows with budgets waiting for approval: submitted if waiting, else approved
+      const x = scope === 'approved' ? ok : scope === 'preview' ? (mine[0]?.status === 'submitted' ? mine[0] : ok) : mine[0];
       if (x) entries.push({ dept: d.id, status: x.status, revision: x.revision, body: x.body as unknown as SubmissionBody });
       statuses.push({ dept: d.id, status: mine[0]?.status || 'not_started', revision: mine[0]?.revision ?? null });
     }
@@ -368,8 +374,8 @@ export class BudgetController {
   async explore(@Context() ctx: Ctx, @Param('id') id: string, @Query('scope') scope: string) {
     return this.db.inTenant(ctx.tenantId, async (tx) => {
       const c = await this.cycle(tx, id), s = await this.settings(tx);
-      const e = await this.exploreEntries(tx, ctx, s.pack, id, scope === 'approved' ? 'approved' : 'latest', '');
-      return { ok: true, cycle: { id: c.id, name: c.name, status: c.status, monthKeys: monthKeys(c.startMonth, c.months) }, scope: scope === 'approved' ? 'approved' : 'latest', statuses: e.statuses, rows: exploreRows(s.pack, e.entries) };
+      const as = scopeOf(scope), e = await this.exploreEntries(tx, ctx, s.pack, id, as, '');
+      return { ok: true, cycle: { id: c.id, name: c.name, status: c.status, monthKeys: monthKeys(c.startMonth, c.months) }, scope: as, statuses: e.statuses, rows: exploreRows(s.pack, e.entries) };
     });
   }
 

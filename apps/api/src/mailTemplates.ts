@@ -51,10 +51,10 @@ export function signInCodeEmail(name: string, code: string, minutes: number) {
 }
 
 /** A short notice in the same frame (codes switched on, email changed). */
-export function noticeEmail(titleEn: string, en: string, titleAr: string, ar: string) {
+export function noticeEmail(titleEn: string, en: string, titleAr: string, ar: string, path = '/account', label = 'Open my account · حسابي') {
   const body = `<p style="margin:0;font-size:15.5px;line-height:1.6;">${esc(en)}</p>
     <p dir="rtl" style="margin:12px 0 0;font-size:15.5px;line-height:1.8;text-align:right;font-family:Tahoma,${FONT};">${esc(ar)}</p>
-    <div style="height:18px;"></div>${button(PUBLIC() + '/account', 'Open my account · حسابي')}`;
+    <div style="height:18px;"></div>${button(PUBLIC() + path, label)}`;
   return {
     html: frame({ title: titleEn, preheader: en, heroEn: esc(titleEn), heroAr: esc(titleAr), body }),
     text: `${en}\n\n${ar}\n\nKhitta · خطة`

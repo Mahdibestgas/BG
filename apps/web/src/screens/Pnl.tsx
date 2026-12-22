@@ -5,6 +5,7 @@ import { useSession } from '../App';
 import { useI18n } from '../i18n';
 import { acc, date, m, planDays } from '../format';
 import { useForecast } from './Overview';
+import { Num, useDrill } from '../ui/Drill';
 
 interface Acct { code: string; name: string; section: 'revenue' | 'cogs' | 'opex' | 'other'; monthly: number[] }
 interface Model {
@@ -46,6 +47,7 @@ export function Pnl() {
   const { lang } = useI18n();
   const T = (en: string, ar: string) => (lang === 'ar' ? ar : en);
   const { f, error } = useForecast(s.plan?.id, s.plan?.version);
+  const drill = useDrill();
   const [mdl, setMdl] = useState<Model | null>(null);
   const [view, setView] = useState<View>('month'), [basis, setBasis] = useState<Basis>('amount'), [cogsBasis, setCogsBasis] = useState<CogsBasis>('plan'), [units, setUnits] = useState<'k' | 'full'>('full');
   const [open, setOpen] = useState<Record<string, boolean>>({});
@@ -131,6 +133,28 @@ export function Pnl() {
   const nCols = view === 'compare' ? cols.length + 2 * (cols.length - 1) + 1 : cols.length + 1;
 
   const fmt = (v: number, c: Col, share = true) => (basis === 'pct' ? (share && c.rev ? pcs((v / c.rev) * 100) : '') : (units === 'k' ? acc(v / 1000) : acc(v)));
+  // every statement figure opens to the accounts behind it; income adds, costs take away, so each subtotal reconciles
+  const NEW_CARS = T('New vehicles, five years straight line', 'المركبات الجديدة، قسط ثابت لخمس سنوات');
+  type Part = { sec: string; code: string; label: string; v: (c: Col) => number; how?: string };
+  const master: Part[] = [
+    { sec: 'rev', code: 'rev', label: T('Revenue (sales excluding VAT)', 'الإيراد (المبيعات بدون ضريبة)'), v: (c) => c.rev, how: T('Plan months: sales receipts less 15% VAT. Actual months: the P&L.', 'أشهر الخطة: مقبوضات المبيعات ناقص 15% ضريبة. الأشهر الفعلية: قائمة الأرباح والخسائر.') },
+    { sec: 'cogs', code: 'cogs', label: T('Cost of sales (gas)', 'تكلفة المبيعات (الغاز)'), v: (c) => c.cogs, how: T(`Plan months: ${(ratio * 100).toFixed(1)}% of revenue. Actual months: the P&L.`, `أشهر الخطة: ${(ratio * 100).toFixed(1)}% من الإيراد. الأشهر الفعلية: قائمة الأرباح والخسائر.`) },
+    ...GROUPS.flatMap((g) => g.codes.map((code) => ({ sec: g.id, code, label: byCode[code]?.name || code, v: (c: Col) => c.a[code] || 0 }))),
+    ...([['prov', PROV], ['da', DA], ['int', INTEREST], ['zak', ZAKAT]] as Array<[string, string[]]>).flatMap(([sec, cs]) => cs.map((code) => ({ sec, code, label: byCode[code]?.name || code, v: (c: Col) => c.a[code] || 0 }))),
+    { sec: 'da', code: 'new', label: NEW_CARS, v: (c) => c.extraDa }
+  ];
+  const GI = GROUPS.map((g) => g.id);
+  const MADE: Record<string, string[]> = { gp: ['rev', 'cogs'], opex: GI, ebitda: ['rev', 'cogs', ...GI, 'prov'], np: ['rev', 'cogs', ...GI, 'prov', 'da', 'int', 'zak'], cp: ['rev', 'cogs', ...GI, 'int', 'zak'] };
+  const secName: Record<string, string> = { rev: T('Revenue', 'الإيراد'), cogs: T('Cost of sales', 'تكلفة المبيعات'), prov: T('Provisions', 'مخصصات'), da: T('Depreciation and amortization', 'الإهلاك والإطفاء'), int: T('Loan interest', 'فوائد القرض'), zak: T('Zakat', 'الزكاة'), ...Object.fromEntries(GROUPS.map((g) => [g.id, lang === 'ar' ? g.ar : g.en])) };
+  const see = (key: string, title: string, value: number, i: number | null) => {
+    const profit = ['gp', 'ebitda', 'np', 'cp'].includes(key), secs = MADE[key] || [key], one = master.find((x) => x.sec + x.code === key);
+    const use = one ? [one] : master.filter((x) => secs.includes(x.sec)), show = i === null ? cols.map((c, j) => (c.kind === 'plan' ? j : -1)).filter((j) => j >= 0) : cols.map((_, j) => j);
+    drill({
+      title, value, periods: show.map((j) => cols[j].label), range: i === null ? undefined : [i, i], dims: [{ id: 'sec', label: T('Section', 'القسم') }, { id: 'acct', label: T('Account', 'الحساب') }],
+      leaves: use.map((x) => ({ by: { sec: { id: x.sec, label: secName[x.sec] }, acct: { id: x.sec + x.code, label: /^\d/.test(x.code) ? x.code + ' ' + x.label : x.label } }, values: show.map((j) => x.v(cols[j]) * (profit && x.sec !== 'rev' ? -1 : 1)), facts: x.how ? [[T('How it is worked out', 'أساس الحساب'), x.how] as [string, string]] : /^\d/.test(x.code) ? [[T('How it is worked out', 'أساس الحساب'), T('Plan months: median of the last three months of the P&L, spread by day; accounts that follow sales move with sales.', 'أشهر الخطة: وسيط آخر ثلاثة أشهر من الأرباح والخسائر موزعًا على الأيام؛ والحسابات المرتبطة بالمبيعات تتحرك معها.')] as [string, string]] : [] })).filter((l) => l.values.some((x) => Math.abs(x) > 0.005)),
+      link: { to: '/cash-flow', label: T('Open the cash flow ledger', 'فتح سجل التدفق النقدي') }
+    });
+  };
   const totalOf = (fn: (c: Col) => number) => (view === 'week' ? weekCols : monthCols).reduce((t, c) => t + fn(c), 0);
   const totalRev = (view === 'week' ? weekCols : monthCols).reduce((t, c) => t + c.rev, 0);
   const row = (key: string, label: string, fn: (c: Col) => number, o: { cls?: string; neg?: boolean; sub?: boolean; toggle?: string; share?: boolean } = {}) => {
@@ -138,7 +162,7 @@ export function Pnl() {
     return (
       <tr key={key} className={o.cls || ''}>
         <td className="lab">{o.toggle ? <button type="button" className="tg" aria-expanded={!!open[o.toggle]} onClick={() => setOpen({ ...open, [o.toggle!]: !open[o.toggle!] })}><span className="ch">›</span><span>{label}</span></button> : <span style={{ paddingInlineStart: o.sub ? 26 : 0 }}>{label}</span>}</td>
-        {vals.map((v, i) => <td key={i} className={'num' + (cols[i].kind === 'actual' ? ' act' : '') + (v < -0.5 && basis === 'amount' ? ' neg' : '')}>{fmt(v, cols[i], o.share !== false)}</td>)}
+        {vals.map((v, i) => <td key={i} className={'num' + (cols[i].kind === 'actual' ? ' act' : '') + (v < -0.5 && basis === 'amount' ? ' neg' : '')}><Num on={basis === 'amount' && Math.abs(v) > 0.5 ? () => see(key, label + ' · ' + cols[i].label, v, i) : undefined}>{fmt(v, cols[i], o.share !== false)}</Num></td>)}
         {view === 'compare' && vals.slice(1).map((v, i) => {
           let d: number, p: number | null, t: string;
           if (basis === 'pct') { const a = cols[i].rev ? (vals[i] / cols[i].rev) * 100 : 0, b2 = cols[i + 1].rev ? (v / cols[i + 1].rev) * 100 : 0; d = b2 - a; p = null; t = d === 0 ? '-' : (d > 0 ? '+' : '') + d.toFixed(1) + ' pp'; }
@@ -146,7 +170,7 @@ export function Pnl() {
           const good = d === 0 ? '' : (d > 0) === (dir > 0) ? ' up' : ' down';
           return <Fragment key={'c' + i}><td className={'num chg' + good}>{t}</td><td className={'num chg' + good}>{basis === 'pct' ? '' : pcs(p)}</td></Fragment>;
         })}
-        <td className="num">{view === 'week' || view === 'month' || view === 'compare' ? (basis === 'pct' ? (totalRev ? pcs((cols.filter((c) => c.kind === 'plan').reduce((t, c) => t + fn(c), 0) / (cols.filter((c) => c.kind === 'plan').reduce((t, c) => t + c.rev, 0) || 1)) * 100) : '') : '') : ''}{basis === 'amount' ? (units === 'k' ? acc(cols.filter((c) => c.kind === 'plan').reduce((t, c) => t + fn(c), 0) / 1000) : acc(cols.filter((c) => c.kind === 'plan').reduce((t, c) => t + fn(c), 0))) : ''}</td>
+        <td className="num">{view === 'week' || view === 'month' || view === 'compare' ? (basis === 'pct' ? (totalRev ? pcs((cols.filter((c) => c.kind === 'plan').reduce((t, c) => t + fn(c), 0) / (cols.filter((c) => c.kind === 'plan').reduce((t, c) => t + c.rev, 0) || 1)) * 100) : '') : '') : ''}{basis === 'amount' ? (units === 'k' ? acc(cols.filter((c) => c.kind === 'plan').reduce((t, c) => t + fn(c), 0) / 1000) : <Num on={() => see(key, label, cols.filter((c) => c.kind === 'plan').reduce((t, c) => t + fn(c), 0), null)}>{acc(cols.filter((c) => c.kind === 'plan').reduce((t, c) => t + fn(c), 0))}</Num>) : ''}</td>
       </tr>
     );
   };
@@ -194,7 +218,7 @@ export function Pnl() {
           { l: T('Net profit', 'صافي الربح'), v: m(NP), s: T(`${((NP / REV) * 100).toFixed(1)}% of revenue`, `${((NP / REV) * 100).toFixed(1)}% من الإيراد`), t: NP >= 0 ? 'rec' : 'pay' },
           { l: T('Cash profit (non-cash added back)', 'الربح النقدي (بعد إضافة غير النقدي)'), v: m(NP + DAP), s: T(`${(((NP + DAP) / REV) * 100).toFixed(1)}% of revenue`, `${(((NP + DAP) / REV) * 100).toFixed(1)}% من الإيراد`), t: 'rec' },
           { l: T('P&L, last 3 months', 'الأرباح والخسائر، آخر 3 أشهر'), v: ((avg3(cc.cashProfit) / avg3(cc.revenue)) * 100).toFixed(1) + '%', s: T('cash profit margin', 'هامش الربح النقدي'), t: 'brand' }
-        ].map((c) => <div key={c.l} className={'an-kpi t-' + c.t}><span className="l">{c.l}</span><span className="v num">{c.v}</span><span className="s">{c.s}</span></div>)}
+        ].map((c, i) => <div key={c.l} className={'an-kpi t-' + c.t}><span className="l">{c.l}</span><span className="v num"><Num on={i < 4 && view !== 'week' ? () => see(['rev', 'gp', 'np', 'cp'][i], c.l, [REV, REV - COGS, NP, NP + DAP][i], null) : undefined}>{c.v}</Num></span><span className="s">{c.s}</span></div>)}
       </div>
 
       <div className="tools" style={{ marginTop: 14 }}>

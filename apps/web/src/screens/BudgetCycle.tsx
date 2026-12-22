@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Loading } from '../ui/Loading';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { CAUSES, favourable, lineToDate, STUDY_FIELDS, type DeptPlan, type Kind, type Study } from '@cf13/budget';
+import { CAUSES, favourable, KIND_NAMES, lineToDate, STUDY_FIELDS, type DeptPlan, type Kind, type Study } from '@cf13/budget';
 import { api, ApiError } from '../api';
 import { useSession } from '../App';
 import { useI18n } from '../i18n';
 import { acc, date, m } from '../format';
 import { useBudgetMeta } from './Budget';
 import { BudgetActualLines, CountUp, VarianceBars } from '../ui/bgtCharts';
+import { Num, useDrill } from '../ui/Drill';
 
 const sum = (a: number[]) => a.reduce((t, x) => t + (x || 0), 0);
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -174,7 +175,7 @@ const SECTIONS: Array<{ id: string; kinds: Kind[]; en: string; ar: string }> = [
   { id: 'capex', kinds: ['capex'], en: 'Capital expenditure', ar: 'النفقات الرأسمالية' }
 ];
 export function BudgetVariance() {
-  const params = useParams();
+  const params = useParams(), drill = useDrill();
   const { lang, txt, err } = useI18n(); const T = useT();
   const { meta } = useBudgetMeta();
   const [pick, setPick] = useState(''), [d, setD] = useState<VarData | null>(null), [e, setE] = useState('');
@@ -196,10 +197,10 @@ export function BudgetVariance() {
   const keyOf = (r: VarData['rows'][number]) => (group === 'item' ? r.item : group === 'line' ? r.item + '|' + r.region : group === 'dept' ? r.dept : r.region);
   const labelOf = (r: VarData['rows'][number]) => (group === 'item' ? txt(itemOf(r.item)?.name) : group === 'line' ? txt(itemOf(r.item)?.name) + ' · ' + cityName(r.region) : group === 'dept' ? deptName(r.dept) : cityName(r.region));
   const sections = SECTIONS.map((s) => {
-    const map = new Map<string, { label: string; dept: string; budget: number; actual: number; fav: number }>();
+    const map = new Map<string, { key: string; label: string; dept: string; budget: number; actual: number; fav: number }>();
     for (const r of rows.filter((x) => s.kinds.includes(x.kind))) {
       const k = keyOf(r), b = pick2(r.budget), a = pick2(r.actual);
-      const g = map.get(k) || { label: labelOf(r), dept: r.dept, budget: 0, actual: 0, fav: 0 };
+      const g = map.get(k) || { key: k, label: labelOf(r), dept: r.dept, budget: 0, actual: 0, fav: 0 };
       g.budget += b; g.actual += a; g.fav += favourable(r.kind, b, a); map.set(k, g);
     }
     const list = [...map.values()].filter((g) => g.budget || g.actual).sort((a, b) => Math.abs(b.fav) - Math.abs(a.fav));
@@ -218,6 +219,19 @@ export function BudgetVariance() {
     ...(d.comments || []).map((c) => [deptName(c.department), txt(itemOf(c.item)?.name) || c.item, c.region === 'company' ? T('Whole company', 'الشركة كاملة') : cityName(c.region), c.gap.toFixed(2), c.asOf || '', c.cause, c.explanation, c.action, c.status, c.reply || '', c.explainedBy || ''])
   ]);
   const periodText = period === 'ytd' ? (last >= 0 ? T('Year to date, to ', 'منذ بداية العام حتى ') + monthLabel(keys[last], lang) : T('Year to date', 'منذ بداية العام')) : period === 'full' ? T('Whole round', 'الدورة كاملة') : monthLabel(period, lang);
+  // any figure here opens: budget, actual or variance, by department, item and city, over the same months
+  type Row = VarData['rows'][number];
+  const see = (title: string, which: 'budget' | 'actual' | 'fav', keep: (r: Row) => boolean, value: number, profit = false) => drill({
+    title: title + ' · ' + (which === 'budget' ? T('budget', 'الميزانية') : which === 'actual' ? T('actual', 'الفعلي') : T('variance', 'الانحراف')), value,
+    dims: [{ id: 'kind', label: T('Type', 'النوع') }, { id: 'dept', label: T('Department', 'الإدارة') }, { id: 'item', label: T('Item', 'البند') }, { id: 'city', label: T('City', 'المدينة') }, { id: 'line', label: T('Line', 'السطر') }],
+    periods: keys.map((k) => monthLabel(k, lang)), range: idx.length ? [idx[0], idx[idx.length - 1]] : undefined,
+    leaves: rows.filter(keep).map((r) => ({
+      by: { kind: { id: r.kind, label: txt(KIND_NAMES[r.kind]) }, dept: { id: r.dept, label: deptName(r.dept) }, item: { id: r.item, label: txt(itemOf(r.item)?.name) }, city: { id: r.region, label: r.region === 'company' ? T('Whole company', 'الشركة كاملة') : cityName(r.region) }, line: { id: r.item + '|' + r.region, label: txt(itemOf(r.item)?.name) } },
+      values: keys.map((_, i) => { const b = r.budget[i] || 0, a = r.actual[i] || 0; return which === 'fav' ? favourable(r.kind, b, a) : (which === 'budget' ? b : a) * (profit && r.kind !== 'revenue' ? -1 : 1); }),
+      facts: [[T('Budget', 'الميزانية'), acc(pick2(r.budget))], [T('Actual', 'الفعلي'), acc(pick2(r.actual))]] as Array<[string, string]>
+    })),
+    note: which === 'fav' ? T('Positive is favourable: more revenue or less cost than budget.', 'الموجب في صالح الشركة: إيراد أكثر أو تكلفة أقل من الميزانية.') : undefined
+  });
   const Fav = ({ v }: { v: number }) => <span className={v > 0.5 ? 'up' : v < -0.5 ? 'down' : ''}>{acc(v)}</span>;
 
   return (
@@ -246,10 +260,10 @@ export function BudgetVariance() {
         <select className="pill" value={city} onChange={(x) => setCity(x.target.value)} aria-label={T('City', 'المدينة')}><option value="">{T('All cities', 'كل المدن')}</option>{meta.regions.map((x) => <option key={x.id} value={x.id}>{txt(x.name)}</option>)}</select>
       </div>
       <div className="an-kpis">
-        <div className="an-kpi t-rec"><span className="l">{T('Revenue', 'الإيرادات')}</span><span className="v num"><CountUp value={rev.actual} format={m} /></span><span className="s">{T('budget ', 'الميزانية ')}{m(rev.budget)} · <Fav v={rev.fav} /></span></div>
-        <div className="an-kpi t-pay"><span className="l">{T('Costs', 'التكاليف')}</span><span className="v num"><CountUp value={cost.actual} format={m} /></span><span className="s">{T('budget ', 'الميزانية ')}{m(cost.budget)} · <Fav v={cost.fav} /></span></div>
-        <div className="an-kpi t-brand"><span className="l">EBITDA</span><span className="v num">{m(ebitda('actual'))}</span><span className="s">{T('budget ', 'الميزانية ')}{m(ebitda('budget'))} · <Fav v={ebitda('actual') - ebitda('budget')} /></span></div>
-        <div className="an-kpi t-brand"><span className="l">{T('Capex', 'الرأسمالية')}</span><span className="v num">{m(capex.actual)}</span><span className="s">{T('budget ', 'الميزانية ')}{m(capex.budget)} · <Fav v={capex.fav} /></span></div>
+        <div className="an-kpi t-rec"><span className="l">{T('Revenue', 'الإيرادات')}</span><span className="v num"><Num on={() => see(T('Revenue', 'الإيرادات'), 'actual', (r) => rev.kinds.includes(r.kind), rev.actual)}><CountUp value={rev.actual} format={m} /></Num></span><span className="s">{T('budget ', 'الميزانية ')}<Num on={() => see(T('Revenue', 'الإيرادات'), 'budget', (r) => rev.kinds.includes(r.kind), rev.budget)}>{m(rev.budget)}</Num> · <Num on={() => see(T('Revenue', 'الإيرادات'), 'fav', (r) => rev.kinds.includes(r.kind), rev.fav)}><Fav v={rev.fav} /></Num></span></div>
+        <div className="an-kpi t-pay"><span className="l">{T('Costs', 'التكاليف')}</span><span className="v num"><Num on={() => see(T('Costs', 'التكاليف'), 'actual', (r) => cost.kinds.includes(r.kind), cost.actual)}><CountUp value={cost.actual} format={m} /></Num></span><span className="s">{T('budget ', 'الميزانية ')}<Num on={() => see(T('Costs', 'التكاليف'), 'budget', (r) => cost.kinds.includes(r.kind), cost.budget)}>{m(cost.budget)}</Num> · <Num on={() => see(T('Costs', 'التكاليف'), 'fav', (r) => cost.kinds.includes(r.kind), cost.fav)}><Fav v={cost.fav} /></Num></span></div>
+        <div className="an-kpi t-brand"><span className="l">EBITDA</span><span className="v num"><Num on={() => see('EBITDA', 'actual', (r) => ebitdaKinds.includes(r.kind), ebitda('actual'), true)}>{m(ebitda('actual'))}</Num></span><span className="s">{T('budget ', 'الميزانية ')}<Num on={() => see('EBITDA', 'budget', (r) => ebitdaKinds.includes(r.kind), ebitda('budget'), true)}>{m(ebitda('budget'))}</Num> · <Fav v={ebitda('actual') - ebitda('budget')} /></span></div>
+        <div className="an-kpi t-brand"><span className="l">{T('Capex', 'الرأسمالية')}</span><span className="v num"><Num on={() => see(T('Capex', 'الرأسمالية'), 'actual', (r) => r.kind === 'capex', capex.actual)}>{m(capex.actual)}</Num></span><span className="s">{T('budget ', 'الميزانية ')}<Num on={() => see(T('Capex', 'الرأسمالية'), 'budget', (r) => r.kind === 'capex', capex.budget)}>{m(capex.budget)}</Num> · <Fav v={capex.fav} /></span></div>
       </div>
       {d.actualMonths.length > 0 && <div className="bgt-dash">
         <section className="card"><h2>{T('EBITDA: budget against actual', 'EBITDA: الميزانية مقابل الفعلي')}</h2>
@@ -264,9 +278,9 @@ export function BudgetVariance() {
         <section className="card" key={s.id} style={{ marginTop: 20 }}>
           <h2>{T(s.en, s.ar)}</h2>
           <div className="khz-scroll"><table className="tbl bgt-var"><thead><tr><th>{group === 'dept' ? T('Department', 'الإدارة') : group === 'city' ? T('City', 'المدينة') : T('Item', 'البند')}</th>{(group === 'item' || group === 'line') && <th>{T('Department', 'الإدارة')}</th>}<th className="n">{T('Budget', 'الميزانية')}</th><th className="n">{T('Actual', 'الفعلي')}</th><th className="n">{T('Variance', 'الانحراف')}</th><th className="n">%</th><th>{T('Verdict', 'التقييم')}</th></tr></thead>
-            <tbody>{s.list.map((g, i) => <tr key={i}><td>{g.label}</td>{(group === 'item' || group === 'line') && <td className="sub">{deptName(g.dept)}</td>}<td className="n num">{acc(g.budget)}</td><td className="n num">{acc(g.actual)}</td><td className="n num"><Fav v={g.fav} /></td><td className="n num">{pct(g.fav, g.budget)}</td>
+            <tbody>{s.list.map((g, i) => <tr key={i}><td>{g.label}</td>{(group === 'item' || group === 'line') && <td className="sub">{deptName(g.dept)}</td>}<td className="n num"><Num on={() => see(g.label, 'budget', (r) => s.kinds.includes(r.kind) && keyOf(r) === g.key, g.budget)}>{acc(g.budget)}</Num></td><td className="n num"><Num on={() => see(g.label, 'actual', (r) => s.kinds.includes(r.kind) && keyOf(r) === g.key, g.actual)}>{acc(g.actual)}</Num></td><td className="n num"><Num on={() => see(g.label, 'fav', (r) => s.kinds.includes(r.kind) && keyOf(r) === g.key, g.fav)}><Fav v={g.fav} /></Num></td><td className="n num">{pct(g.fav, g.budget)}</td>
               <td>{Math.abs(g.fav) < 0.5 ? <span className="pill">{T('On budget', 'ضمن الميزانية')}</span> : g.fav > 0 ? <span className="pill ok">{T('Favourable', 'في صالحنا')}</span> : <span className="pill bad">{T('Unfavourable', 'ضد صالحنا')}</span>}</td></tr>)}
-              <tr className="tot"><td><b>{T('Total', 'الإجمالي')}</b></td>{(group === 'item' || group === 'line') && <td />}<td className="n num"><b>{acc(s.budget)}</b></td><td className="n num"><b>{acc(s.actual)}</b></td><td className="n num"><b><Fav v={s.fav} /></b></td><td className="n num">{pct(s.fav, s.budget)}</td><td /></tr>
+              <tr className="tot"><td><b>{T('Total', 'الإجمالي')}</b></td>{(group === 'item' || group === 'line') && <td />}<td className="n num"><b><Num on={() => see(T(s.en, s.ar), 'budget', (r) => s.kinds.includes(r.kind), s.budget)}>{acc(s.budget)}</Num></b></td><td className="n num"><b><Num on={() => see(T(s.en, s.ar), 'actual', (r) => s.kinds.includes(r.kind), s.actual)}>{acc(s.actual)}</Num></b></td><td className="n num"><b><Num on={() => see(T(s.en, s.ar), 'fav', (r) => s.kinds.includes(r.kind), s.fav)}><Fav v={s.fav} /></Num></b></td><td className="n num">{pct(s.fav, s.budget)}</td><td /></tr>
             </tbody></table></div>
         </section>
       ))}

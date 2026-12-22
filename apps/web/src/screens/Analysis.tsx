@@ -6,6 +6,7 @@ import { useSession } from '../App';
 import { useI18n } from '../i18n';
 import { acc, date, m, planDays } from '../format';
 import { useForecast } from './Overview';
+import { Num, useCashDrill } from '../ui/Drill';
 import { KhazeenPivot, type KhzCity } from '../ui/KhazeenPivot';
 import { RentBreakdown, type RentBlock, type PlanMonthInfo } from '../ui/RentBreakdown';
 
@@ -66,6 +67,7 @@ export function Analysis() {
   const T = (en: string, ar: string) => (lang === 'ar' ? ar : en);
   const MN = (i: number) => (lang === 'ar' ? MONTHS_AR : MONTHS_EN)[i];
   const { f, error } = useForecast(s.plan?.id, s.plan?.version);
+  const drill = useCashDrill(f, s.plan);
   const [cc, setCc] = useState<CrossCheck | null>(null);
   const [sea, setSea] = useState<Seasonality | null>(null);
   const [khz, setKhz] = useState<KhzCity[] | null>(null);
@@ -500,7 +502,7 @@ export function Analysis() {
               <li key={r.cat + r.l3} style={{ animationDelay: Math.min(i, 12) * 35 + 'ms' }} className="an-in">
                 <div className="n"><b>{txt(r.label)}</b><span>{txt(cat(r.cat) as Txt)}</span></div>
                 <Spark v={r.values} color={col} />
-                <div className="a num">{m(r.total)}<span>{pct((Math.abs(r.total) / detailAbsSum) * 100, 0)}</span></div>
+                <div className="a num"><Num on={() => drill({ title: txt(r.label), what: (cat(r.cat) as { section?: string }).section === 'receipts' ? 'receipts' : 'payments', cats: [r.cat], l3: r.l3, value: Math.abs(r.total) })}>{m(r.total)}</Num><span>{pct((Math.abs(r.total) / detailAbsSum) * 100, 0)}</span></div>
                 <i style={{ width: Math.max(2, (Math.abs(r.total) / detailAbs) * 100) + '%', background: col }} />
               </li>
             ))}
@@ -600,7 +602,7 @@ export function Analysis() {
           <div className="khz-scroll"><table className="an-tbl"><thead><tr><th /><th>{T('Receipts', 'مقبوضات')}</th><th>{T('Payments', 'مدفوعات')}</th><th>{T('Net', 'الصافي')}</th><th>{T('Cash at end', 'النقد بنهاية الشهر')}</th></tr></thead>
             <tbody>{[...months.values()].map((mo) => {
               const r = sum(mo.w.map((i) => rec[i])), p = sum(mo.w.map((i) => f.l1.payments[i])), n = r - p, end = f.l1.closing[mo.w[mo.w.length - 1]];
-              return <tr key={mo.label}><td>{mo.label} <small>{T(`${mo.w.length} wks`, `${mo.w.length} أسابيع`)}</small></td><td className="num">{acc(r)}</td><td className="num">{acc(p)}</td><td className={'num ' + (n >= 0 ? 'up' : 'down')}>{acc(n)}</td><td className="num"><b>{acc(end)}</b></td></tr>;
+              return <tr key={mo.label}><td>{mo.label} <small>{T(`${mo.w.length} wks`, `${mo.w.length} أسابيع`)}</small></td>{([['receipts', r, T('Receipts', 'مقبوضات')], ['payments', p, T('Payments', 'مدفوعات')], ['net', n, T('Net', 'الصافي')], ['closing', end, T('Cash at end', 'النقد بنهاية الشهر')]] as const).map(([what, v, l]) => <td key={what} className={'num' + (what === 'net' ? (v >= 0 ? ' up' : ' down') : '')}><Num on={() => drill({ title: l + ' · ' + mo.label, what, value: v, range: [what === 'closing' ? 0 : mo.w[0], mo.w[mo.w.length - 1]] })}>{what === 'closing' ? <b>{acc(v)}</b> : acc(v)}</Num></td>)}</tr>;
             })}</tbody></table></div>
           <p className="an-p">{T('Months follow the week start date. Weeks that carry month-end payments (VAT, instalments, payroll, rent) are the heavy ones.', 'تُنسب الأشهر حسب تاريخ بداية الأسبوع. الأسابيع التي تحمل مدفوعات نهاية الشهر (الضريبة والأقساط والرواتب والإيجار) هي الأثقل.')}</p>
         </section>
@@ -622,6 +624,7 @@ export function Analysis() {
         <p className="sub" style={{ marginTop: 6 }}>{T("Figures in SAR '000.", 'الأرقام بآلاف الريالات.')}</p>
         <div className="an-why"><b>{f.weeks[sel0].label}</b><p>{why(sel0)}</p>
           {dv.up.length > 0 && <ul>{dv.up.map((r) => <li key={r.cat + txt(r.label)}><span>{txt(r.label)}</span><b className="num">{m(r.v)}</b></li>)}</ul>}
+          <button type="button" className="btn ghost" onClick={() => drill({ title: T('Payments', 'المدفوعات') + ' · ' + f.weeks[sel0].label, what: 'payments', range: [sel0, sel0], value: f.l1.payments[sel0] })}>{T('See every payment of this week', 'كل مدفوعات هذا الأسبوع')}</button>
         </div>
       </section>
 

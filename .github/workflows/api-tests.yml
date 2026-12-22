@@ -1,0 +1,39 @@
+name: api-tests
+# The whole API against a real, empty PostgreSQL: every migration, the row-level security rules, then the tests.
+# Run it on department-budgets before the same commit goes to main, because Render deploys main by itself.
+on:
+  push:
+    branches: [main, department-budgets]
+permissions:
+  contents: read
+concurrency:
+  group: api-tests-${{ github.sha }}
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: cf13
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: node deploy/ci-env.mjs
+      - name: Migrate and harden
+        working-directory: apps/api
+        run: |
+          set -a; . ../../.env; set +a
+          npx prisma generate
+          npx prisma migrate deploy
+          npx tsx prisma/harden.ts
+          npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+      - run: npm test -w @cf13/budget
+      - run: npm test -w @cf13/api

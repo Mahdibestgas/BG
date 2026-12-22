@@ -5,6 +5,7 @@ import { useSession } from '../App';
 import { useI18n } from '../i18n';
 import { date, m, planDays } from '../format';
 import { useForecast } from './Overview';
+import { Num, useCashDrill } from '../ui/Drill';
 
 interface Approval { id: string; at: string; changes: { planName: string; version: number; approvedBy: string; meeting: string; resolution: string; notes?: string; numbers: { opening: number; closing: number; lowest: number; receipts: number; payments: number; weeks: number; start: string } } }
 interface Model {
@@ -25,6 +26,7 @@ export function Board() {
   const { lang } = useI18n();
   const T = (en: string, ar: string) => (lang === 'ar' ? ar : en);
   const { f, error } = useForecast(s.plan?.id, s.plan?.version);
+  const drill = useCashDrill(f, s.plan);
   const [model, setModel] = useState<Model>({});
   const [apps, setApps] = useState<Approval[]>([]);
   const [form, setForm] = useState({ approvedBy: '', meeting: new Date().toISOString().slice(0, 10), resolution: '', notes: '', confirm: false });
@@ -118,11 +120,11 @@ export function Board() {
         <h3 className="an-h3">{T('2. The headline', '2. الخلاصة')}</h3>
         <div className="an-kpis sm bd-kpis">
           <div className="an-kpi sm t-brand"><span className="l">{T('Opening cash', 'النقد الافتتاحي')}</span><span className="v num">{m(open)}</span></div>
-          <div className="an-kpi sm t-rec"><span className="l">{T('Closing cash', 'النقد الختامي')}</span><span className="v num">{m(end)}</span><span className="s">{end >= open ? '+' : '-'}{m(Math.abs(end - open))}</span></div>
-          <div className="an-kpi sm t-brand"><span className="l">{T('Lowest cash', 'أدنى نقد')}</span><span className="v num">{m(low)}</span><span className="s">{f.weeks[lowW].label} · {date(f.weeks[lowW].start, lang)}</span></div>
-          <div className="an-kpi sm t-rec"><span className="l">{T('Receipts', 'المقبوضات')}</span><span className="v num">{m(R)}</span><span className="s">{m(R / planDays(f.weeks))} {T('a day', 'يوميًا')}</span></div>
-          <div className="an-kpi sm t-pay"><span className="l">{T('Gas purchases', 'مشتريات الغاز')}</span><span className="v num">{m(G)}</span><span className="s">{pct((G / R) * 100)}</span></div>
-          <div className="an-kpi sm t-rec"><span className="l">{T('Cash margin', 'الهامش النقدي')}</span><span className="v num">{pct(((R - G - opex) / R) * 100)}</span><span className="s">{T('after gas and running costs', 'بعد الغاز والمصاريف')}</span></div>
+          <div className="an-kpi sm t-rec"><span className="l">{T('Closing cash', 'النقد الختامي')}</span><span className="v num"><Num on={() => drill({ title: T('Closing cash', 'النقد الختامي'), what: 'closing', value: end })}>{m(end)}</Num></span><span className="s">{end >= open ? '+' : '-'}{m(Math.abs(end - open))}</span></div>
+          <div className="an-kpi sm t-brand"><span className="l">{T('Lowest cash', 'أدنى نقد')}</span><span className="v num"><Num on={() => drill({ title: T('Lowest cash', 'أدنى نقد') + ' · ' + f.weeks[lowW].label, what: 'closing', range: [0, lowW], value: low })}>{m(low)}</Num></span><span className="s">{f.weeks[lowW].label} · {date(f.weeks[lowW].start, lang)}</span></div>
+          <div className="an-kpi sm t-rec"><span className="l">{T('Receipts', 'المقبوضات')}</span><span className="v num"><Num on={() => drill({ title: T('Receipts', 'المقبوضات'), what: 'receipts', value: R })}>{m(R)}</Num></span><span className="s">{m(R / planDays(f.weeks))} {T('a day', 'يوميًا')}</span></div>
+          <div className="an-kpi sm t-pay"><span className="l">{T('Gas purchases', 'مشتريات الغاز')}</span><span className="v num"><Num on={() => drill({ title: T('Gas purchases', 'مشتريات الغاز'), what: 'payments', cats: ['P_KHAZEEN'], value: G })}>{m(G)}</Num></span><span className="s">{pct((G / R) * 100)}</span></div>
+          <div className="an-kpi sm t-rec"><span className="l">{T('Cash margin', 'الهامش النقدي')}</span><span className="v num"><Num on={() => drill({ title: T('Cash after gas and running costs', 'النقد بعد الغاز والمصاريف'), what: 'net', cats: [...f.categories.filter((c) => c.section === 'receipts').map((c) => c.id), 'P_KHAZEEN', ...['P_PAYROLL', 'P_GOSI', 'P_RESIDENTS', 'P_STAFF', 'P_RENT', 'P_UTILITIES', 'P_SUPPLIERS', 'P_DIESEL', 'P_GOV', 'P_POS_FEES', 'P_BANK']], value: R - G - opex })}>{pct(((R - G - opex) / R) * 100)}</Num></span><span className="s">{T('after gas and running costs', 'بعد الغاز والمصاريف')}</span></div>
         </div>
         <p className="an-p">{T('No borrowing is needed: cash never falls below the lowest figure above.', 'لا حاجة للاقتراض: لا ينخفض النقد عن أدنى رقم أعلاه.')}</p>
 

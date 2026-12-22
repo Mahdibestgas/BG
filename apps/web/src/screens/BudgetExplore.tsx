@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { addRows, addUp, exploreKpi, filterRows, periodsOf, pivot, PL_LINES, PL_NAMES, toSpan, weeksOf, type Dim, type ExploreRow, type Measure, type Node, type PlLine, type Span } from '@cf13/budget';
+import { addRows, addUp, exploreKpi, filterRows, periodsOf, pivot, type BudgetFilter, type DrillMeasure, PL_LINES, PL_NAMES, toSpan, weeksOf, type Dim, type ExploreRow, type Measure, type Node, type PlLine, type Span } from '@cf13/budget';
 import { api, ApiError } from '../api';
 import { useSession } from '../App';
 import { acc, date, m } from '../format';
 import { useI18n } from '../i18n';
 import { CountUp, HBars, MonthColumns } from '../ui/bgtCharts';
 import { Loading } from '../ui/Loading';
+import { Num, useBudgetDrill } from '../ui/Drill';
 import { useBudgetMeta } from './Budget';
 
 interface Data { cycle: { id: string; name: string; monthKeys: string[] }; statuses: Array<{ dept: string; status: string }>; rows: ExploreRow[] }
@@ -43,6 +44,7 @@ export function BudgetExplore() {
   const periods = useMemo(() => (keys.length ? periodsOf(span, keys) : []), [span, keys]);
   const tree = useMemo(() => (keys.length ? pivot(rows, dims, measure, span, keys) : { nodes: [] as Node[], total: [] as number[] }), [rows, dims, measure, span, keys]);
   const kpi = useMemo(() => exploreKpi(rows), [rows]);
+  const drill = useBudgetDrill(cycleId, meta, scope, rows);
   const chart = useMemo(() => {
     if (!keys.length) return null;
     const w = weeksOf(keys), of = (f: (r: ExploreRow) => boolean) => addRows(rows.filter(f).map((r) => toSpan(r.amounts, span, w)), periods.length);
@@ -75,6 +77,12 @@ export function BudgetExplore() {
   const toggle = (p: string) => setOpen((o) => { const x = new Set(o); if (x.has(p)) x.delete(p); else x.add(p); return x; });
   const openTo = (k: number) => { const x = new Set<string>(); const go = (l: Node[], i: number) => { if (i < k) l.forEach((y) => { x.add(y.path); go(y.children, i + 1); }); }; go(tree.nodes, 0); setOpen(x); };
   const filtered = !!((!contributor && dept) || region || branch);
+  // a table cell opens to its lines; weeks are a spread of the months, so a week opens the months it takes from
+  const MEASURE = (x: Measure): DrillMeasure => (x === 'below' ? 'costs' : x);
+  const at = (i: number): [number, number] | undefined => { if (span === 'month') return [i, i]; if (span === 'quarter') { const q = periods[i]; const ks = keys.map((k, j) => (k >= q.start.slice(0, 7) && k <= q.end.slice(0, 7) ? j : -1)).filter((j) => j >= 0); return [ks[0], ks[ks.length - 1]]; } if (span === 'week') { const p = periods[i], ks = keys.map((k, j) => (k >= p.start.slice(0, 7) && k <= p.end.slice(0, 7) ? j : -1)).filter((j) => j >= 0); return [ks[0], ks[ks.length - 1]]; } return undefined; };
+  const nodeFilter = (x: Node): BudgetFilter => { const f: Record<string, string> = {}; x.path.split('/').slice(1).forEach((id, i) => { const d = dims[i]; if (d !== 'pl' && d !== 'line') f[d] = id; }); return f as BudgetFilter; };
+  const nodeMeasure = (x: Node): DrillMeasure => { const i = dims.indexOf('pl'), p = i >= 0 ? x.path.split('/')[i + 1] : ''; return p && measure !== 'net' ? MEASURE(p as PlLine) : MEASURE(measure); };
+  const see = (title: string, m2: DrillMeasure, filter?: BudgetFilter, value?: number, i?: number) => drill({ title, measure: m2, filter, value: i !== undefined && span === 'week' ? undefined : value, range: i === undefined ? undefined : at(i), note: i !== undefined && span === 'week' ? T('A week is a share of its month: this shows the whole month it belongs to.', 'الأسبوع جزء من شهره: يُعرض هنا الشهر كاملًا.') : undefined });
   async function excel(whole: boolean) {
     setBusy(true); setMsg(null);
     try {
@@ -117,17 +125,17 @@ export function BudgetExplore() {
         {scope === 'latest' && pending > 0 && <p className="sub"><b className="warn-t">{contributor ? T('Not approved yet: these are the latest figures entered.', 'لم تُعتمد بعد: هذه آخر الأرقام المدخلة.') : T(`Departments not approved yet: ${pending}. Their latest figures, if any, are included here.`, `إدارات لم تُعتمد بعد: ${pending}. آخر أرقامها إن وجدت مشمولة هنا.`)}</b></p>}
         {!hasBranches && <div className="demo" role="note">{T('No branches are set up yet, so figures stop at the city. ', 'لم تُضف فروع بعد، فتتوقف الأرقام عند المدينة. ')}{s.me.role === 'owner' ? <Link className="link" to="/budget">{T('Add them under Department budgets, in "Cities, branches and Saudi HR rates".', 'أضفها من ميزانيات الإدارات في «المدن والفروع».')}</Link> : T('The owner adds them.', 'يضيفها المالك.')}</div>}
         <div className="an-kpis">
-          {hasRev && <div className="an-kpi t-rec"><span className="l">{T('Revenue', 'الإيرادات')}</span><span className="v num"><CountUp value={kpi.revenue} format={m} /></span></div>}
-          <div className="an-kpi t-pay"><span className="l">{T('Spending', 'الإنفاق')}</span><span className="v num"><CountUp value={kpi.spend} format={m} /></span><span className="s">{T('a month ', 'شهريًا ')}{m(kpi.spend / Math.max(1, keys.length))}</span></div>
-          {hasRev && !filtered && !text && !contributor && <div className="an-kpi t-brand"><span className="l">EBITDA</span><span className="v num"><CountUp value={kpi.ebitda} format={m} /></span><span className="s">{kpi.revenue ? ((kpi.ebitda / kpi.revenue) * 100).toFixed(1) + '%' : ''}</span></div>}
-          <div className="an-kpi t-brand"><span className="l">{T('Capex, in spending', 'الرأسمالية ضمن الإنفاق')}</span><span className="v num"><CountUp value={kpi.capex} format={m} /></span></div>
+          {hasRev && <div className="an-kpi t-rec"><span className="l">{T('Revenue', 'الإيرادات')}</span><span className="v num"><Num on={() => see(T('Revenue', 'الإيرادات'), 'revenue', undefined, kpi.revenue)}><CountUp value={kpi.revenue} format={m} /></Num></span></div>}
+          <div className="an-kpi t-pay"><span className="l">{T('Spending', 'الإنفاق')}</span><span className="v num"><Num on={() => see(T('Spending', 'الإنفاق'), 'spend', undefined, kpi.spend)}><CountUp value={kpi.spend} format={m} /></Num></span><span className="s">{T('a month ', 'شهريًا ')}{m(kpi.spend / Math.max(1, keys.length))}</span></div>
+          {hasRev && !filtered && !text && !contributor && <div className="an-kpi t-brand"><span className="l">EBITDA</span><span className="v num"><Num on={() => see('EBITDA', 'ebitda', undefined, kpi.ebitda)}><CountUp value={kpi.ebitda} format={m} /></Num></span><span className="s">{kpi.revenue ? ((kpi.ebitda / kpi.revenue) * 100).toFixed(1) + '%' : ''}</span></div>}
+          <div className="an-kpi t-brand"><span className="l">{T('Capex, in spending', 'الرأسمالية ضمن الإنفاق')}</span><span className="v num"><Num on={() => see(T('Capex', 'الرأسمالية'), 'capex', undefined, kpi.capex)}><CountUp value={kpi.capex} format={m} /></Num></span></div>
           <div className="an-kpi t-brand"><span className="l">{T('Lines', 'السطور')}</span><span className="v num">{rows.length}</span></div>
         </div>
         {rows.length === 0 ? <p className="empty">{T('No budget lines match this choice.', 'لا توجد سطور ميزانية تطابق هذا الاختيار.')}</p> : <>
           <div className="bgt-dash">
             {chart && <section className="card wide"><h2>{span === 'week' ? T('Week by week', 'أسبوعًا بأسبوع') : span === 'quarter' ? T('Quarter by quarter', 'ربعًا بربع') : span === 'year' ? T('Whole period', 'الفترة كاملة') : T('Month by month', 'شهرًا بشهر')}</h2>
-              <MonthColumns months={periods.map(perLabel)} revenue={chart.rev} costs={chart.cost} labels={{ revenue: T('Revenue', 'الإيرادات'), costs: T('Spending', 'الإنفاق') }} /></section>}
-            {tree.nodes.length > 1 && <section className="card wide"><h2>{T('Largest in this view', 'الأكبر في هذا العرض')}</h2><HBars rows={tree.nodes.slice(0, 8).map((x) => ({ id: x.path, label: label(x), a: x.total }))} labels={{ a: T('Total', 'الإجمالي') }} /></section>}
+              <MonthColumns months={periods.map(perLabel)} revenue={chart.rev} costs={chart.cost} labels={{ revenue: T('Revenue', 'الإيرادات'), costs: T('Spending', 'الإنفاق') }} onPick={(i) => see(perLabel(periods[i]), 'net', undefined, undefined, i)} /></section>}
+            {tree.nodes.length > 1 && <section className="card wide"><h2>{T('Largest in this view', 'الأكبر في هذا العرض')}</h2><HBars rows={tree.nodes.slice(0, 8).map((x) => ({ id: x.path, label: label(x), a: x.total }))} labels={{ a: T('Total', 'الإجمالي') }} onPick={(id) => { const x = tree.nodes.find((y) => y.path === id); if (x) see(label(x), nodeMeasure(x), nodeFilter(x), x.total); }} /></section>}
           </div>
           <section className="card" style={{ marginTop: 20 }}>
             <div className="bx-bar">
@@ -142,10 +150,10 @@ export function BudgetExplore() {
                 <thead><tr><th className="bx-l">{T(v0.en, v0.ar)}</th><th>{T('Total', 'الإجمالي')}</th><th>%</th>{span !== 'year' && periods.map((p) => <th key={p.key} title={p.start + ' – ' + p.end}>{perLabel(p)}{span === 'week' && <small>{date(p.start, lang, { day: 'numeric', month: 'short' })}</small>}</th>)}</tr></thead>
                 <tbody>{flat.map(({ n: x, depth }) => <tr key={x.path} className={'d' + depth}>
                   <th className="bx-l" scope="row" style={{ paddingInlineStart: 10 + depth * 18 }}>{x.children.length ? <button type="button" className={'bx-x' + (open.has(x.path) ? ' on' : '')} aria-expanded={open.has(x.path)} aria-label={label(x)} onClick={() => toggle(x.path)}>›</button> : <span className="bx-x" />}{label(x)}</th>
-                  <td className="bx-tot">{acc(x.total)}</td><td className="sub">{grand ? ((x.total / grand) * 100).toFixed(1) + '%' : ''}</td>
-                  {span !== 'year' && x.values.map((v, i) => <td key={i} style={{ background: `color-mix(in oklab, var(--brand) ${Math.round(Math.min(1, Math.abs(v) / max) * 26)}%, transparent)` }}>{acc(v)}</td>)}
+                  <td className="bx-tot"><Num on={() => see(label(x), nodeMeasure(x), nodeFilter(x), x.total)}>{acc(x.total)}</Num></td><td className="sub">{grand ? ((x.total / grand) * 100).toFixed(1) + '%' : ''}</td>
+                  {span !== 'year' && x.values.map((v, i) => <td key={i} style={{ background: `color-mix(in oklab, var(--brand) ${Math.round(Math.min(1, Math.abs(v) / max) * 26)}%, transparent)` }}><Num on={v ? () => see(label(x), nodeMeasure(x), nodeFilter(x), v, i) : undefined}>{acc(v)}</Num></td>)}
                 </tr>)}
-                  <tr className="bx-sum"><th className="bx-l" scope="row">{T('Total', 'الإجمالي')}</th><td className="bx-tot">{acc(grand)}</td><td />{span !== 'year' && tree.total.map((v, i) => <td key={i}>{acc(v)}</td>)}</tr></tbody>
+                  <tr className="bx-sum"><th className="bx-l" scope="row">{T('Total', 'الإجمالي')}</th><td className="bx-tot"><Num on={() => see(T('Total', 'الإجمالي'), MEASURE(measure), undefined, grand)}>{acc(grand)}</Num></td><td />{span !== 'year' && tree.total.map((v, i) => <td key={i}><Num on={v ? () => see(perLabel(periods[i]), MEASURE(measure), undefined, v, i) : undefined}>{acc(v)}</Num></td>)}</tr></tbody>
               </table></div>}
           </section>
         </>}

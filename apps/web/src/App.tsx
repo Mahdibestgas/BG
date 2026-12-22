@@ -4,6 +4,7 @@ import type { Theme } from '@cf13/theme';
 import { api, type Me, type PlanSummary } from './api';
 import { applyTheme } from './theme';
 import { Shell } from './ui/Shell';
+import { DrillProvider } from './ui/Drill';
 import { SignIn, SignUp } from './screens/Auth';
 import { Overview } from './screens/Overview';
 import { CashControl } from './screens/CashControl';
@@ -19,6 +20,7 @@ import { BudgetHome, CompanyBudget, DeptBudget } from './screens/Budget';
 import { BudgetExplore } from './screens/BudgetExplore';
 import { BudgetActuals, BudgetVariance, ComparePlans } from './screens/BudgetCycle';
 import { People } from './screens/People';
+import { Tasks } from './screens/Tasks';
 import { Companies } from './screens/Companies';
 import { PlanImport } from './screens/PlanImport';
 import { Account } from './screens/Account';
@@ -94,13 +96,14 @@ export function App() {
   };
   return (
     <SessionCtx.Provider value={session}>
-      <Shell>
+      <DrillProvider><Shell>
         {state.me.role === 'contributor' ? (
           <Routes>
             <Route path="/budget" element={<BudgetHome />} />
             <Route path="/budget/:cycle/explore" element={<BudgetExplore />} />
           <Route path="/reports/budget-explorer" element={<BudgetExplore />} />
           <Route path="/budget/:cycle/:dept" element={<DeptBudget />} />
+            <Route path="/tasks" element={<Tasks />} />
             <Route path="/account" element={<Account />} />
             <Route path="*" element={<Navigate to="/budget" replace />} />
           </Routes>
@@ -116,6 +119,7 @@ export function App() {
           <Route path="/reports/budget-explorer" element={<BudgetExplore />} />
           <Route path="/budget/:cycle/:dept" element={<DeptBudget />} />
           <Route path="/people" element={<People />} />
+          {state.me.role !== 'viewer' && <Route path="/tasks" element={<Tasks />} />}
           <Route path="/companies" element={<Companies />} />
           <Route path="/plans/import" element={<PlanImport />} />
           <Route path="/account" element={<Account />} />
@@ -132,7 +136,7 @@ export function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
         )}
-      </Shell>
+      </Shell></DrillProvider>
     </SessionCtx.Provider>
   );
 }

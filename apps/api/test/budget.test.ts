@@ -271,6 +271,59 @@ test('variance commentary: each head explains only their own lines, finance acce
   assert.equal(Number(n[0].c), 0, 'the database hides the explanations from another company');
 });
 
+test('tasks and reviews: handed out, done in step with the budget, signed only by the reviewer, private to the department', async () => {
+  const FIN = new Client(); await join(O, FIN, `test-fin-${run}@example.com`, 'finance');
+  let r = await O.call('POST', '/api/budget/cycles', { name: 'Tasks round', startMonth: '2028-01', months: 12 });
+  assert.equal(r.status, 201, JSON.stringify(r.body)); const c = r.body.id, U = '/api/budget/tasks';
+  r = await O.call('GET', `${U}?cycle=${c}`); assert.equal(r.status, 200, JSON.stringify(r.body));
+  const fin = r.body.people.find((p: any) => p.role === 'finance').id, ops = r.body.people.find((p: any) => p.department === 'operations').id;
+  assert.ok(!JSON.stringify(r.body.people).includes('@'), 'no email addresses in the list of people');
+  // only owner and finance hand out work, and only to people who may see it
+  assert.equal((await HR.call('POST', U, { cycle: c, kind: 'task', title: 'x', department: 'hr' })).status, 403);
+  assert.equal((await HR.call('POST', U + '/setup', { cycle: c })).status, 403);
+  assert.equal((await O.call('POST', U, { cycle: c, kind: 'task', title: 'x', department: 'hr', assigneeId: ops })).body.error, 'assignee_other_department');
+  assert.equal((await O.call('POST', U, { cycle: c, kind: 'review', department: 'operations', assigneeId: ops })).body.error, 'assignee_other_department');
+  assert.equal((await O.call('POST', U, { cycle: c, kind: 'review', department: 'hr' })).body.error, 'reviewer_required');
+  assert.equal((await O.call('POST', U, { cycle: c, kind: 'task', department: 'hr' })).status, 400, 'a task needs a title');
+  assert.equal((await O.call('POST', U, { cycle: c, kind: 'task', title: 'x', department: 'hr', dueDate: '2027-02-30' })).status, 400);
+  assert.equal((await O.call('POST', U + '/setup', { cycle: c, prepareBy: '2027-12-10', reviewBy: '2027-12-01' })).body.error, 'review_before_submit');
+  r = await O.call('POST', U + '/setup', { cycle: c, prepareBy: '2027-12-01', reviewBy: '2027-12-10', reviewers: [fin] });
+  assert.equal(r.status, 201, JSON.stringify(r.body)); const made = r.body.made; assert.ok(made >= 4 && made % 2 === 0);
+  assert.equal((await O.call('POST', U + '/setup', { cycle: c, reviewers: [fin] })).body.made, 0, 'running it again adds nothing');
+  // a department head sees their own department only
+  r = await HR.call('GET', `${U}?cycle=${c}`);
+  assert.deepEqual([...new Set(r.body.tasks.map((t: any) => t.department))], ['hr']); assert.equal(r.body.people.length, 0); assert.equal(r.body.canAssign, false);
+  const prep = r.body.tasks.find((t: any) => t.kind === 'prepare'), rev = r.body.tasks.find((t: any) => t.kind === 'review');
+  assert.equal(prep.mine, true); assert.equal(rev.canAct, false);
+  assert.ok((await HR.call('GET', U + '/count')).body.open >= 1);
+  assert.equal((await OPS.call('PATCH', `${U}/${prep.id}`, { status: 'doing' })).status, 404, 'another department does not even see it');
+  assert.equal((await HR.call('PATCH', `${U}/${rev.id}`, { status: 'done', outcome: 'ok' })).status, 403, 'nobody reviews their own budget');
+  assert.equal((await HR.call('PATCH', `${U}/${prep.id}`, { dueDate: '2029-01-01' })).status, 403, 'nor moves their own date');
+  assert.equal((await HR.call('PATCH', `${U}/${prep.id}`, { status: 'done' })).body.error, 'not_submitted_yet');
+  assert.equal((await FIN.call('PATCH', `${U}/${rev.id}`, { status: 'done', outcome: 'ok' })).body.error, 'not_submitted_yet');
+  // submitting closes "prepare"; the reviewer asks for changes, finance returns it, the round trip reopens both
+  const D = `/api/budget/cycles/${c}/departments/hr`, state = async () => { const x = (await O.call('GET', `${U}?cycle=${c}`)).body.tasks.filter((t: any) => t.department === 'hr'); return Object.fromEntries(x.map((t: any) => [t.kind, t.status + (t.outcome ? ':' + t.outcome : '')])); };
+  const item = (await HR.call('GET', '/api/budget/meta')).body.pack.items.find((i: any) => i.dept === 'hr').id;
+  r = await HR.call('PUT', D, { version: 0, body: { lines: [{ id: '1', item, region: 'riyadh', desc: 'x', amounts: twelve(1000) }], positions: [] } }); assert.equal(r.status, 200, JSON.stringify(r.body));
+  r = await HR.call('POST', D + '/submit', { version: r.body.version }); assert.equal(r.status, 201, JSON.stringify(r.body)); let v = r.body.version;
+  assert.deepEqual(await state(), { prepare: 'done', review: 'open' });
+  assert.equal((await O.call('PATCH', `${U}/${rev.id}`, { status: 'done', outcome: 'ok' })).body.error, 'only_reviewer_signs', 'not even the owner signs for the reviewer');
+  assert.equal((await FIN.call('PATCH', `${U}/${rev.id}`, { status: 'done', outcome: 'changes' })).body.error, 'comment_required');
+  assert.equal((await FIN.call('PATCH', `${U}/${rev.id}`, { status: 'done', outcome: 'changes', reply: 'Split by city' })).status, 200);
+  r = await FIN.call('POST', D + '/return', { version: v, comment: 'Split by city' }); v = r.body.version;
+  assert.deepEqual(await state(), { prepare: 'open', review: 'done:changes' });
+  r = await HR.call('POST', D + '/submit', { version: v }); v = r.body.version;
+  assert.deepEqual(await state(), { prepare: 'done', review: 'open' }, 'the reviewer looks again after a correction');
+  assert.equal((await FIN.call('PATCH', `${U}/${rev.id}`, { status: 'done', outcome: 'ok', reply: 'Agreed' })).body.task.outcome, 'ok');
+  assert.equal((await O.call('POST', D + '/approve', { version: v })).status, 201);
+  assert.deepEqual(await state(), { prepare: 'done', review: 'done:ok' }, 'approval keeps the signature');
+  // company separation, through the API and in the database itself
+  assert.equal((await X.call('GET', `${U}?cycle=${c}`)).status, 404); assert.equal((await X.call('PATCH', `${U}/${rev.id}`, { status: 'open' })).status, 404);
+  const n = await asApp.$transaction(async (tx) => { await tx.$executeRaw`SELECT set_config('app.tenant_id', ${tenantX}, true)`; return tx.$queryRawUnsafe<Array<{ c: bigint }>>('SELECT count(*)::bigint AS c FROM budget_tasks'); });
+  assert.equal(Number(n[0].c), 0, 'the database hides the tasks from another company');
+  await assert.rejects(asApp.$queryRawUnsafe('SELECT 1 FROM budget_tasks LIMIT 1'), 'with no company set, reading fails');
+});
+
 test('the approved budget becomes a cash plan: owner only, checked by the engine, a second run is a new version', async () => {
   const p = `/api/budget/cycles/${cycle}/to-plan`;
   assert.equal((await HR.call('POST', p, { openingCash: 100000 })).status, 403);

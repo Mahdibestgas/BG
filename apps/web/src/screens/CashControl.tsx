@@ -6,6 +6,7 @@ import { useI18n } from '../i18n';
 import { acc, date, m, planDays } from '../format';
 import { Loading } from '../ui/Loading';
 import { useForecast } from './Overview';
+import { Num, useCashDrill } from '../ui/Drill';
 import type { Forecast } from '../api';
 import { useI18n as useI18n2 } from '../i18n';
 
@@ -26,6 +27,7 @@ export function CashControl() {
   const { lang } = useI18n();
   const T = (en: string, ar: string) => (lang === 'ar' ? ar : en);
   const { f, error } = useForecast(s.plan?.id, s.plan?.version);
+  const drill = useCashDrill(f, s.plan);
   const [rate, setRate] = useState(4.5);          // short-term deposit / financing rate, % a year
   const [sec, setSec] = useState<{ totp: boolean; emailOtp: boolean } | null>(null);
   const [people, setPeople] = useState<Array<{ role: string }> | null>(null);
@@ -99,9 +101,9 @@ export function CashControl() {
       </div>
 
       <div className="an-kpis">
-        <div className="an-kpi t-brand"><span className="l">{T('Lowest cash', 'أدنى نقد')}</span><span className="v num">{m(A.low)}</span><span className="s">{A.cover.toFixed(1)} {T('weeks of payments', 'أسابيع من المدفوعات')}</span></div>
+        <div className="an-kpi t-brand"><span className="l">{T('Lowest cash', 'أدنى نقد')}</span><span className="v num"><Num on={() => drill({ title: T('Lowest cash', 'أدنى نقد'), what: 'closing', range: [0, f.headline.lowestWeek], value: A.low })}>{m(A.low)}</Num></span><span className="s">{A.cover.toFixed(1)} {T('weeks of payments', 'أسابيع من المدفوعات')}</span></div>
         <div className="an-kpi t-brand"><span className="l">{T('Idle cash on average', 'متوسط النقد الخامل')}</span><span className="v num">{m(A.avgIdle)}</span><span className="s">{T('above buffer + next 4 weeks', 'فوق الهامش + 4 أسابيع')}</span></div>
-        <div className="an-kpi t-pay"><span className="l">{T('Payments a week', 'المدفوعات أسبوعيًا')}</span><span className="v num">{m(A.avgPay)}</span><span className="s">{A.heavy.length} {T('heavy weeks', 'أسابيع ثقيلة')}</span></div>
+        <div className="an-kpi t-pay"><span className="l">{T('Payments a week', 'المدفوعات أسبوعيًا')}</span><span className="v num"><Num on={() => drill({ title: T('Payments', 'المدفوعات'), what: 'payments', value: A.P, note: T(`${m(A.P)} over ${A.weeksN.toFixed(1)} weeks is ${m(A.avgPay)} a week.`, `${m(A.P)} خلال ${A.weeksN.toFixed(1)} أسبوعًا تساوي ${m(A.avgPay)} أسبوعيًا.`) })}>{m(A.avgPay)}</Num></span><span className="s">{A.heavy.length} {T('heavy weeks', 'أسابيع ثقيلة')}</span></div>
         <div className="an-kpi t-rec"><span className="l">{T('Rough value of the actions', 'القيمة التقريبية للإجراءات')}</span><span className="v num">{m(effectTotal)}</span><span className="s">{T('income and savings', 'دخل ووفر')}{cashFreed ? ' · ' + T('plus ', 'ونقد محرر ') + m(cashFreed) + T(' cash released', '') : ''}</span></div>
       </div>
 

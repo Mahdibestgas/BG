@@ -17,10 +17,11 @@ import { Db } from './db';
 import { AuthGuard, ErrorFilter } from './http';
 import { PlansController } from './plans.controller';
 import { RateLimitGuard } from './ratelimit';
+import { TasksController } from './tasks.controller';
 import { AuditController, TenantController } from './tenant.controller';
 
 @Module({
-  controllers: [PlatformController, AuthController, PlansController, TenantController, AuditController, ApiKeysController, DocsController, HealthController, Auth2Controller, MembersController, BudgetController],
+  controllers: [PlatformController, AuthController, PlansController, TenantController, AuditController, ApiKeysController, DocsController, HealthController, Auth2Controller, MembersController, TasksController, BudgetController],
   providers: [Db, BackupMailer, { provide: APP_GUARD, useClass: RateLimitGuard }, { provide: APP_GUARD, useClass: AuthGuard }, { provide: APP_FILTER, useClass: ErrorFilter }]
 })
 class AppModule {}

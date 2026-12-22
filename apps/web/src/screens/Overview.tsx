@@ -9,6 +9,7 @@ import { Bars } from '../ui/charts';
 import { CountUp } from '../ui/bgtCharts';
 import { KhazeenPivot, type KhzCity } from '../ui/KhazeenPivot';
 import type { RentBlock } from '../ui/RentBreakdown';
+import { Num, useCashDrill, useDrill } from '../ui/Drill';
 
 export function useForecast(planId: string | undefined, version: number | undefined) {
   const [f, setF] = useState<Forecast | null>(null), [error, setError] = useState('');
@@ -68,7 +69,7 @@ function Donut({ parts, center, sub, onPick }: { parts: Array<{ k: string; v: nu
  * The hero chart: closing cash as a glowing line that draws itself, the safety buffer, the lowest point,
  * the current period, net cash as thin bars underneath, and a read-out that follows the pointer.
  */
-function HeroRunway({ f, now, monthly, onOpen }: { f: Forecast; now: number; monthly: boolean; onOpen: () => void }) {
+function HeroRunway({ f, now, monthly, onOpen }: { f: Forecast; now: number; monthly: boolean; onOpen: (i: number) => void }) {
   const { lang } = useI18n();
   const T = (en: string, ar: string) => (lang === 'ar' ? ar : en);
   const [tip, setTip] = useState<number | null>(null);
@@ -101,7 +102,7 @@ function HeroRunway({ f, now, monthly, onOpen }: { f: Forecast; now: number; mon
         {c.map((v, i) => <circle key={i} cx={x(i)} cy={y(v)} r={tip === i ? 6 : 0} className="ovh-pt" />)}
         {tip !== null && <line x1={x(tip)} x2={x(tip)} y1={T0 - 6} y2={NB + 8} className="ovh-cross" />}
         {f.weeks.map((_, i) => (i % every === 0 || i === N - 1) && <text key={i} x={x(i)} y={H - 6} textAnchor="middle" className={'ovh-x' + (i === now ? ' on' : '')}>{lab(i)}</text>)}
-        {f.weeks.map((_, i) => <rect key={'h' + i} x={x(i) - step / 2} y={0} width={step} height={H} fill="transparent" onMouseEnter={() => setTip(i)} onFocus={() => setTip(i)} onClick={onOpen} tabIndex={0} aria-label={`${f.weeks[i].label} ${m(c[i])}`} />)}
+        {f.weeks.map((_, i) => <rect key={'h' + i} x={x(i) - step / 2} y={0} width={step} height={H} fill="transparent" onMouseEnter={() => setTip(i)} onFocus={() => setTip(i)} onClick={() => onOpen(i)} onKeyDown={(e) => { if (e.key === 'Enter') onOpen(i); }} role="button" tabIndex={0} aria-label={`${f.weeks[i].label} ${m(c[i])}`} />)}
       </svg>
       {tip !== null && <div className="ovh-tip" style={{ left: `${(x(tip) / W) * 100}%`, top: `${(y(c[tip]) / H) * 100}%` }}>
         <b>{f.weeks[tip].label}</b><span>{date(f.weeks[tip].start, lang, { day: 'numeric', month: 'short' })} – {date(f.weeks[tip].end, lang, { day: 'numeric', month: 'short' })}</span>
@@ -121,6 +122,7 @@ export function Overview() {
   const { f, error } = useForecast(s.plan?.id, s.plan?.version);
   const [x, setX] = useState<PlanExtras>({});
   const [hov, setHov] = useState<string | null>(null);
+  const drill = useCashDrill(f, s.plan), drillAny = useDrill();
   // weekly or monthly view of the charts; remembered on this browser
   const [per, setPer] = useState<'w' | 'm'>(() => { try { return localStorage.getItem('cf13.ovPeriod') === 'm' ? 'm' : 'w'; } catch { return 'w'; } });
   const pickPer = (v: 'w' | 'm') => { setPer(v); try { localStorage.setItem('cf13.ovPeriod', v); } catch { /* private window */ } };
@@ -177,6 +179,12 @@ export function Overview() {
   const dev = (w: number) => f.categories.filter((c) => c.section === 'payments').flatMap((c) => (f.l3[c.id] || []).map((r) => ({ label: r.label, d: (r.values[w] || 0) - sum(r.values) / N, v: r.values[w] || 0 }))).filter((r) => r.d > 5000).sort((a, b) => b.d - a.d).slice(0, 3);
   const peakWeeks = wf ? wf.map((v, i) => [v, i] as const).filter(([v]) => v >= Math.max(...wf) - 0.04).map(([, i]) => i) : [];
 
+  // opens the opening cash to the bank accounts it sits in
+  const accounts = x.opening?.bankAccounts || [];
+  const seeOpening = () => (accounts.length ? drillAny({ title: T('Opening cash', 'النقد الافتتاحي'), value: open, dims: [{ id: 'acct', label: T('Bank account', 'الحساب البنكي') }], periods: [date(asOf, lang)], leaves: accounts.map((a, i) => ({ by: { acct: { id: String(i), label: a.name } }, values: [a.balance] })), link: { to: '/balances', label: T('Open the balances', 'فتح الأرصدة') } }) : nav('/balances'));
+  // a column of the charts, in weeks: itself in the weekly view, the weeks of the month in the monthly one
+  const mk = [...months.values()], weeksOf = (i: number): [number, number] => (per === 'm' ? [mk[i].w[0], mk[i].w[mk[i].w.length - 1]] : [i, i]);
+  const seeClose = (i: number, name: string, value?: number) => drill({ title: T('Closing cash', 'النقد الختامي') + ' · ' + name, what: 'closing', range: [0, i], value: value ?? close[i] });
   type Dec = { pri: 'high' | 'med' | 'info'; t: string; b: string; go: () => void };
   const decisions: Dec[] = [];
   if (Math.abs(netVat - vatEntered) > 100000) decisions.push({ pri: 'high', t: T('Check the monthly VAT payment', 'راجع دفعة ضريبة القيمة المضافة الشهرية'), b: T(`The plan pays ${m(vatEntered)} a month. Taking its own sales and gas as VAT-inclusive, the net VAT would be about ${m(netVat)} a month. Compare with the last VAT return.`, `تدفع الخطة ${m(vatEntered)} شهريًا. وباعتبار المبيعات والغاز شاملة الضريبة فإن صافي الضريبة حوالي ${m(netVat)} شهريًا. قارنه بآخر إقرار ضريبي.`), go: () => go('cat:P_VAT') });
@@ -189,12 +197,12 @@ export function Overview() {
   decisions.push({ pri: 'info', t: T('No borrowing needed', 'لا حاجة للاقتراض'), b: T(`Cash never falls below ${m(h.lowestCash)} (${f.weeks[lowW].label}), so no facility is used. Closing cash is ${m(end)}.`, `لا ينخفض النقد عن ${m(h.lowestCash)} (${f.weeks[lowW].label}) فلا حاجة لتسهيلات. النقد الختامي ${m(end)}.`), go: () => go('close') });
 
   const kpis: Array<{ l: string; v: string; s: string; tone: string; go: () => void }> = [
-    { l: T(`Opening, ${date(asOf, lang)}`, `الافتتاحي، ${date(asOf, lang)}`), v: m(open), s: T('bank balances', 'أرصدة البنوك'), tone: 'brand', go: () => go('open') },
-    { l: T('Closing cash', 'النقد الختامي'), v: m(end), s: T(`${end >= open ? '+' : '-'}${m(Math.abs(end - open))} over ${N} weeks`, `${end >= open ? '+' : '-'}${m(Math.abs(end - open))} خلال ${N} أسبوعًا`), tone: end >= open ? 'rec' : 'pay', go: () => go('close') },
-    { l: T('Lowest cash', 'أدنى نقد'), v: m(h.lowestCash), s: f.weeks[lowW].label + ' · ' + date(f.weeks[lowW].start, lang), tone: h.lowestCash < 0 ? 'pay' : 'brand', go: () => go('close') },
-    { l: T('Sales a day', 'المبيعات يوميًا'), v: m(R / planDays(f.weeks)), s: T('incl. VAT, plan average', 'شامل الضريبة، متوسط الخطة'), tone: 'rec', go: () => go('rec') },
-    { l: T('Gas cost ratio', 'نسبة تكلفة الغاز'), v: pct((gas / R) * 100), s: T(`${m(gas / mo)} a month`, `${m(gas / mo)} شهريًا`), tone: 'pay', go: () => go('gas') },
-    { l: T('Cash margin', 'الهامش النقدي'), v: pct((opM / R) * 100), s: T('after gas and running costs', 'بعد الغاز والمصاريف'), tone: 'rec', go: () => go('opex') }
+    { l: T(`Opening, ${date(asOf, lang)}`, `الافتتاحي، ${date(asOf, lang)}`), v: m(open), s: T('bank balances', 'أرصدة البنوك'), tone: 'brand', go: seeOpening },
+    { l: T('Closing cash', 'النقد الختامي'), v: m(end), s: T(`${end >= open ? '+' : '-'}${m(Math.abs(end - open))} over ${N} weeks`, `${end >= open ? '+' : '-'}${m(Math.abs(end - open))} خلال ${N} أسبوعًا`), tone: end >= open ? 'rec' : 'pay', go: () => seeClose(N - 1, f.weeks[N - 1].label) },
+    { l: T('Lowest cash', 'أدنى نقد'), v: m(h.lowestCash), s: f.weeks[lowW].label + ' · ' + date(f.weeks[lowW].start, lang), tone: h.lowestCash < 0 ? 'pay' : 'brand', go: () => seeClose(lowW, f.weeks[lowW].label) },
+    { l: T('Sales a day', 'المبيعات يوميًا'), v: m(R / planDays(f.weeks)), s: T('incl. VAT, plan average', 'شامل الضريبة، متوسط الخطة'), tone: 'rec', go: () => drill({ title: T('Receipts', 'المقبوضات'), what: 'receipts', value: R, note: T(`${m(R)} over ${planDays(f.weeks)} days is ${m(R / planDays(f.weeks))} a day.`, `${m(R)} خلال ${planDays(f.weeks)} يومًا تساوي ${m(R / planDays(f.weeks))} يوميًا.`) }) },
+    { l: T('Gas cost ratio', 'نسبة تكلفة الغاز'), v: pct((gas / R) * 100), s: T(`${m(gas / mo)} a month`, `${m(gas / mo)} شهريًا`), tone: 'pay', go: () => drill({ title: T('Gas purchases', 'مشتريات الغاز'), what: 'payments', cats: ['P_KHAZEEN'], value: gas, note: T(`${m(gas)} of gas against ${m(R)} of receipts is ${pct((gas / R) * 100)}.`, `${m(gas)} غاز مقابل ${m(R)} مقبوضات تساوي ${pct((gas / R) * 100)}.`) }) },
+    { l: T('Cash margin', 'الهامش النقدي'), v: pct((opM / R) * 100), s: T('after gas and running costs', 'بعد الغاز والمصاريف'), tone: 'rec', go: () => drill({ title: T('Cash after gas and running costs', 'النقد بعد الغاز والمصاريف'), what: 'net', cats: [...f.categories.filter((c) => c.section === 'receipts').map((c) => c.id), 'P_KHAZEEN', ...['P_PAYROLL', 'P_GOSI', 'P_RESIDENTS', 'P_STAFF', 'P_RENT', 'P_UTILITIES', 'P_SUPPLIERS', 'P_DIESEL', 'P_GOV', 'P_POS_FEES', 'P_BANK']], value: opM, note: T(`${m(opM)} left from ${m(R)} of receipts is ${pct((opM / R) * 100)}.`, `${m(opM)} متبقية من ${m(R)} مقبوضات تساوي ${pct((opM / R) * 100)}.`) }) }
   ];
 
   const vf = per === 'm' ? monthly : f, vNow = per === 'm' ? (now >= 0 ? monthOfWeek(now) : -1) : now, vNet = vf.l1.net;
@@ -233,7 +241,7 @@ export function Overview() {
         <div className="ovh-top">
           <div>
             <span className="ovh-eyebrow">{T('Closing cash', 'النقد الختامي')} · {date(vf.weeks[vf.weeks.length - 1].end, lang, { day: 'numeric', month: 'long', year: 'numeric' })}</span>
-            <div className="ovh-big num"><CountUp value={end} format={(v) => m(v)} /><small>SAR</small></div>
+            <div className="ovh-big num"><Num on={() => seeClose(N - 1, f.weeks[N - 1].label)}><CountUp value={end} format={(v) => m(v)} /></Num><small>SAR</small></div>
             <span className={'ovh-delta ' + (end >= open ? 'up' : 'down')}>{end >= open ? '▲' : '▼'} {m(Math.abs(end - open))} {T(`since ${date(asOf, lang)}`, `منذ ${date(asOf, lang)}`)}</span>
           </div>
           <div className="seg ovh-seg" role="group" aria-label={T('Show by', 'العرض حسب')}>
@@ -241,7 +249,7 @@ export function Overview() {
             <button type="button" aria-pressed={per === 'm'} onClick={() => pickPer('m')}>{T('Monthly', 'شهري')}</button>
           </div>
         </div>
-        <HeroRunway f={vf} now={vNow} monthly={per === 'm'} onOpen={() => go('close')} key={per} />
+        <HeroRunway f={vf} now={vNow} monthly={per === 'm'} onOpen={(i) => seeClose(weeksOf(i)[1], vf.weeks[i].label, vf.l1.closing[i])} key={per} />
         <div className="ovh-stats">
           {kpis.filter((_, k) => k !== 1).map((c) => (
             <button type="button" key={c.l} className={'ovh-stat t-' + c.tone} onClick={c.go}><span className="l">{c.l}</span><b className="num">{c.v}</b><span className="s">{c.s}</span></button>
@@ -254,11 +262,11 @@ export function Overview() {
           <h2>{T('Receipts and payments', 'المقبوضات والمدفوعات')}</h2>
           <div className="legend"><span><i style={{ background: 'var(--rec)' }} />{T('Receipts', 'المقبوضات')}</span><span><i style={{ background: 'var(--pay)' }} />{T('Payments', 'المدفوعات')}</span></div>
           <p className="sub">{per === 'm' ? T('Totals for each month.', 'مجموع كل شهر.') : T('Totals for each week.', 'مجموع كل أسبوع.')}</p>
-          <div style={{ marginTop: 8 }} key={per}><Bars f={vf} /></div>
+          <div style={{ marginTop: 8 }} key={per}><Bars f={vf} onPick={(i) => drill({ title: T('Net cash', 'صافي النقد') + ' · ' + vf.weeks[i].label, what: 'net', range: weeksOf(i), value: vf.l1.net[i] })} /></div>
           <div className="ov-mini">
-            <div><span>{T('Total receipts', 'إجمالي المقبوضات')}</span><b className="num">{m(R)}</b></div>
-            <div><span>{T('Total payments', 'إجمالي المدفوعات')}</span><b className="num">{m(P)}</b></div>
-            <div><span>{T('Net', 'الصافي')}</span><b className={'num ' + (R - P >= 0 ? 'up' : 'down')}>{m(R - P)}</b></div>
+            <div><span>{T('Total receipts', 'إجمالي المقبوضات')}</span><b className="num"><Num on={() => drill({ title: T('Receipts', 'المقبوضات'), what: 'receipts', value: R })}>{m(R)}</Num></b></div>
+            <div><span>{T('Total payments', 'إجمالي المدفوعات')}</span><b className="num"><Num on={() => drill({ title: T('Payments', 'المدفوعات'), what: 'payments', value: P })}>{m(P)}</Num></b></div>
+            <div><span>{T('Net', 'الصافي')}</span><b className={'num ' + (R - P >= 0 ? 'up' : 'down')}><Num on={() => drill({ title: T('Net cash', 'صافي النقد'), what: 'net', value: R - P })}>{m(R - P)}</Num></b></div>
           </div>
         </section>
 
@@ -279,9 +287,9 @@ export function Overview() {
         <section className="card an-in">
           <h2>{T('Where each riyal goes', 'أين يذهب كل ريال')}</h2>
           <p className="sub">{T('Payments over the whole study. Click a slice.', 'المدفوعات على كامل الدراسة. اضغط على شريحة.')}</p>
-          <Donut parts={parts} center={m(P)} sub={T('total payments', 'إجمالي المدفوعات')} onPick={(k) => go(SLICES.find((sl) => sl.k === k)?.link)} />
+          <Donut parts={parts} center={m(P)} sub={T('total payments', 'إجمالي المدفوعات')} onPick={(k) => { const sl = SLICES.find((y) => y.k === k)!; drill({ title: lang === 'ar' ? sl.ar : sl.en, what: 'payments', cats: sl.ids, value: parts.find((p) => p.k === k)?.v }); }} />
           <ul className="ov-leg">
-            {parts.map((p) => <li key={p.k}><button type="button" onClick={() => go(p.link)}><i style={{ background: p.col }} /><span>{p.label}</span><b className="num">{pct((p.v / P) * 100)}</b></button></li>)}
+            {parts.map((p) => <li key={p.k}><button type="button" onClick={() => drill({ title: p.label, what: 'payments', cats: SLICES.find((y) => y.k === p.k)!.ids, value: p.v })}><i style={{ background: p.col }} /><span>{p.label}</span><b className="num">{pct((p.v / P) * 100)}</b></button></li>)}
           </ul>
         </section>
 
@@ -290,7 +298,7 @@ export function Overview() {
           <ul className="list">
             {f.upcoming.map((u) => {
               const cat = f.categories.find((c) => c.id === u.cat);
-              return <li key={u.cat + u.l3 + u.week}><button type="button" className="ov-up" onClick={() => go('cat:' + u.cat)}><span className="w">{txt(u.label)}</span><span className="a num">{m(u.amount)}</span>
+              return <li key={u.cat + u.l3 + u.week}><button type="button" className="ov-up" onClick={() => drill({ title: txt(u.label), what: 'payments', cats: [u.cat], l3: u.l3, range: [u.week, u.week] })}><span className="w">{txt(u.label)}</span><span className="a num">{m(u.amount)}</span>
                 <span className="s">{txt(cat as Txt)} · {f.weeks[u.week].label}{u.date ? ' (' + date(u.date, lang) + ')' : ''}</span></button></li>;
             })}
           </ul>
@@ -325,7 +333,7 @@ export function Overview() {
             {[...months.entries()].map(([mk, mo]) => {
               const r = sum(mo.w.map((i) => rec[i])), p = sum(mo.w.map((i) => pay[i])), n = r - p, e = close[mo.w[mo.w.length - 1]];
               return (
-                <button type="button" key={mk} className="mc" onClick={() => go()}>
+                <button type="button" key={mk} className="mc" onClick={() => drill({ title: T('Net cash', 'صافي النقد') + ' · ' + mo.label, what: 'net', range: [mo.w[0], mo.w[mo.w.length - 1]], value: n })}>
                   <span className="mn">{mo.label}</span><span className="e num">{m(e)}</span>
                   <span className={'n num ' + (n >= 0 ? 'up' : 'down')}>{n >= 0 ? '+' : '-'}{m(Math.abs(n))}</span>
                   <span className="bar"><i style={{ width: Math.min(100, (r / Math.max(r, p)) * 100) + '%', background: 'var(--rec)' }} /><i style={{ width: Math.min(100, (p / Math.max(r, p)) * 100) + '%', background: 'var(--pay)' }} /></span>

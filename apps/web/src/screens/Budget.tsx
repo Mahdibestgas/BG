@@ -6,13 +6,15 @@ import { api, ApiError } from '../api';
 import { useSession } from '../App';
 import { useI18n } from '../i18n';
 import { acc, date, m } from '../format';
-import { EMPTY_PLAN, EMPTY_STUDY, type DeptPlan, type Study } from '@cf13/budget';
+import { EMPTY_PLAN, EMPTY_STUDY, exploreRows, type BudgetFilter, type DeptPlan, type DrillMeasure, type Pack, type Study, type SubmissionBody } from '@cf13/budget';
 import { DeptVariance, PlanEditor, StudyEditor, ToCashPlan } from './BudgetCycle';
 import { CountUp, deptColor, Donut, HBars, MoneyFlow, MonthColumns } from '../ui/bgtCharts';
+import { DeptTasks } from './Tasks';
+import { measureOf, Num, useBudgetDrill } from '../ui/Drill';
 
 // ---------------------------------------------------------------- shared
 export interface Cycle { id: string; name: string; startMonth: string; months: number; monthKeys: string[]; status: 'open' | 'closed'; deadline: string | null; version: number }
-interface Meta {
+export interface Meta {
   you: { role: string; department: string | null };
   pack: { id: string; name: Txt; departments: Array<{ id: string; name: Txt; covers: Txt }>; allDepartments: Array<{ id: string; name: Txt }>; items: Item[] };
   regions: CityDef[]; params: HrParams; settingsVersion: number; cycles: Cycle[];
@@ -105,7 +107,7 @@ export function BudgetHome() {
           <h2>{cycle.name} <span className={'pill' + (cycle.status === 'open' ? ' ok' : '')}>{cycle.status === 'open' ? T('Open', 'مفتوحة') : T('Closed', 'مغلقة')}</span></h2>
           <p className="sub">{monthLabel(cycle.monthKeys[0], lang)} – {monthLabel(cycle.monthKeys[cycle.months - 1], lang)} · {cycle.months} {T('months', 'شهرًا')}{cycle.deadline ? ' · ' + T('departments submit by ', 'تسليم الإدارات بحلول ') + date(cycle.deadline, lang, { day: 'numeric', month: 'long', year: 'numeric' }) : ''} · {T('amounts in SAR, excluding VAT', 'المبالغ بالريال وبدون ضريبة القيمة المضافة')}</p>
           <Cylinders cycleId={cycle.id} departments={board.departments} />
-          <DeptGlance departments={board.departments} />
+          <DeptGlance departments={board.departments} cycleId={cycleId} meta={meta} />
           <div className="khz-scroll" style={{ marginTop: 14 }}>
             <table className="tbl bgt-board"><thead><tr><th>{T('Department', 'الإدارة')}</th><th>{T('Status', 'الحالة')}</th><th>{T('Study and plan', 'الدراسة والخطة')}</th><th className="n">{T('Revenue', 'الإيرادات')}</th><th className="n">{T('Costs', 'التكاليف')}</th><th className="n">{T('Capex', 'الرأسمالية')}</th><th>{T('Updated', 'آخر تحديث')}</th><th /></tr></thead>
               <tbody>{board.departments.map((d: any) => (
@@ -297,6 +299,11 @@ export function DeptBudget() {
   const n = d?.cycle.monthKeys.length || 0;
   const items = useMemo(() => (meta ? meta.pack.items.filter((i) => i.dept === dept) : []), [meta, dept]);
   const liveGenerated = useMemo(() => (meta ? positions.flatMap((p) => positionLines(p, n, meta.params)) : []), [positions, meta, n]);
+  const shownLines = useMemo(() => {
+    const st = d?.submission?.status || 'draft', locked = st === 'submitted' || st === 'approved' || d?.cycle.status === 'closed';
+    return meta ? exploreRows(meta.pack as unknown as Pack, [{ dept, status: st, revision: d?.submission?.revision || 1, body: { lines: [...lines, ...(locked ? (d?.submission?.body.lines || []).filter((l) => l.posId) : liveGenerated)] } as unknown as SubmissionBody }]) : [];
+  }, [meta, d, lines, liveGenerated, dept]);
+  const drill = useBudgetDrill(cycleId, meta, 'latest', shownLines);
   if (!d || !meta) return msg ? <p className="msg err">{msg.t}</p> : <Loading />;
 
   const depName = meta.pack.allDepartments.find((x) => x.id === dept)?.name;
@@ -310,11 +317,12 @@ export function DeptBudget() {
   const all = [...lines, ...generated];
   const byKind = (k: Kind) => sum(all.filter((l) => itemOf(l.item)?.kind === k).map((l) => sum(l.amounts)));
   const version = d.submission?.version ?? 0;
+  const see = (title: string, measure: DrillMeasure, value?: number, filter?: BudgetFilter, month?: number, range?: [number, number]) => drill({ title, measure, value, filter, month, range });
   const touch = () => { setDirty(true); setMsg(null); };
 
   async function act(path: string, body: object, okText: string) {
     setBusy(true); setMsg(null);
-    try { await api('POST', `/api/budget/cycles/${cycleId}/departments/${dept}/${path}`, { version, ...body }); await load(); setMsg({ ok: true, t: okText }); }
+    try { await api('POST', `/api/budget/cycles/${cycleId}/departments/${dept}/${path}`, { version, ...body }); window.dispatchEvent(new Event('cf13:tasks')); await load(); setMsg({ ok: true, t: okText }); }
     catch (e) { setMsg({ ok: false, t: err(e instanceof ApiError ? e.code : 'network') }); }
     finally { setBusy(false); }
   }
@@ -371,13 +379,14 @@ export function DeptBudget() {
         readiness={{ study: Object.values(study).filter((x) => x.trim()).length, studyOf: 5, vision: !!plan.vision.trim(), objectives: plan.objectives.length, risks: plan.risks.length, lines: all.length }} />
       <HowTo first={!d.submission} />
       <ApprovalTracker status={status} history={d.history || []} submittedAt={d.submission?.submittedAt || null} deadline={d.cycle.deadline} revision={d.submission?.revision || 1} />
+      <DeptTasks cycleId={cycleId} dept={dept} deptName={txt(depName)} status={status} />
       {d.approvedRevision && <DeptVariance cycleId={cycleId} dept={dept} canEdit={s.me.role !== 'viewer'} />}
       {status === 'returned' && d.submission?.reviewComment && <div className="demo" role="note"><b>{T('Returned for changes: ', 'أعيدت للتعديل: ')}</b>{d.submission.reviewComment}</div>}
 
       <div className="an-kpis sm">
-        {dept === 'sales' ? <div className="an-kpi sm t-rec"><span className="l">{T('Revenue', 'الإيرادات')}</span><span className="v num">{m(byKind('revenue'))}</span></div> : null}
-        <div className="an-kpi sm t-pay"><span className="l">{T('Costs', 'التكاليف')}</span><span className="v num">{m(byKind('cogs') + byKind('opex') + byKind('noncash') + byKind('financing'))}</span></div>
-        <div className="an-kpi sm t-brand"><span className="l">{T('Capex', 'النفقات الرأسمالية')}</span><span className="v num">{m(byKind('capex'))}</span></div>
+        {dept === 'sales' ? <div className="an-kpi sm t-rec"><span className="l">{T('Revenue', 'الإيرادات')}</span><span className="v num"><Num on={() => see(T('Revenue', 'الإيرادات'), 'revenue', byKind('revenue'))}>{m(byKind('revenue'))}</Num></span></div> : null}
+        <div className="an-kpi sm t-pay"><span className="l">{T('Costs', 'التكاليف')}</span><span className="v num"><Num on={() => see(T('Costs', 'التكاليف'), 'costs', byKind('cogs') + byKind('opex') + byKind('noncash') + byKind('financing'))}>{m(byKind('cogs') + byKind('opex') + byKind('noncash') + byKind('financing'))}</Num></span></div>
+        <div className="an-kpi sm t-brand"><span className="l">{T('Capex', 'النفقات الرأسمالية')}</span><span className="v num"><Num on={() => see(T('Capex', 'النفقات الرأسمالية'), 'capex', byKind('capex'))}>{m(byKind('capex'))}</Num></span></div>
         {dept === 'hr' && <div className="an-kpi sm t-brand"><span className="l">{T('Headcount', 'عدد الموظفين')}</span><span className="v num">{positions.reduce((t, p) => t + p.headcount, 0)}</span><span className="s">{T('Saudi ', 'سعودي ')}{positions.filter((p) => p.saudi).reduce((t, p) => t + p.headcount, 0)}</span></div>}
         <div className="an-kpi sm t-brand"><span className="l">{T('Lines', 'الأسطر')}</span><span className="v num">{all.length}</span></div>
       </div>
@@ -389,7 +398,7 @@ export function DeptBudget() {
       {tab === 'plan' && <PlanEditor plan={plan} months={d.cycle.monthKeys} editable={editable} onChange={(x) => { setPlan(x); touch(); }} />}
       {tab === 'budget' && dept === 'hr' && <Positions meta={meta} n={n} months={d.cycle.monthKeys} positions={positions} editable={editable} onChange={(p) => { setPositions(p); touch(); }} generated={generated} />}
 
-      {tab === 'budget' && meta.targets && <TargetsCard targets={{ ...meta.targets, lines: meta.targets.lines.filter((l) => l.items.every((x) => itemOf(x)?.dept === dept)) }} monthKeys={d.cycle.monthKeys} budget={all} />}
+      {tab === 'budget' && meta.targets && <TargetsCard targets={{ ...meta.targets, lines: meta.targets.lines.filter((l) => l.items.every((x) => itemOf(x)?.dept === dept)) }} monthKeys={d.cycle.monthKeys} budget={all} onOpen={(title, items, value, range) => see(title, 'all', value, { item: items || [] }, undefined, range)} />}
       {tab === 'budget' && <GuidanceCard meta={meta} items={items} lines={all} n={n} editable={editable}
         onUse={(ids) => { setLines([...lines, ...ids.map((id) => ({ id: uid(), item: id, region: 'company', desc: T('From guidance: ', 'من الإرشاد: ') + (meta.guidance?.source || ''), amounts: new Array(n).fill(meta.guidance!.items[id]) }))]); touch(); }} />}
       {tab === 'budget' && <section className="card" style={{ marginTop: 20 }}>
@@ -460,7 +469,7 @@ export function DeptBudget() {
         {status === 'submitted' && !isOwner && <p className="sub" style={{ marginTop: 10 }}>{T('Waiting for the owner. It cannot change until it is approved or returned.', 'بانتظار المالك. لا يمكن تعديلها حتى تُعتمد أو تُعاد.')}</p>}
       </section>
       {tab === 'budget' && all.length > 0 && <Summary meta={meta} lines={all} months={d.cycle.monthKeys} regionName={regionName} />}
-      {tab === 'report' && <DeptReport meta={meta} dept={dept} deptName={txt(depName)} cycleName={d.cycle.name} lines={all} positions={positions} months={d.cycle.monthKeys} regionName={regionName} study={study} plan={plan} status={status} />}
+      {tab === 'report' && <DeptReport meta={meta} dept={dept} deptName={txt(depName)} cycleName={d.cycle.name} lines={all} positions={positions} months={d.cycle.monthKeys} regionName={regionName} study={study} plan={plan} status={status} see={see} />}
     </div>
   );
 }
@@ -497,15 +506,16 @@ function GuidanceCard({ meta, items, lines, n, editable, onUse }: { meta: Meta; 
 }
 
 /** The business plan's yearly targets next to the budget, one block of columns per calendar year of the round. */
-function TargetsCard({ targets, monthKeys, budget, company }: { targets: Targets; monthKeys: string[]; budget: Array<{ item: string; amounts: number[] }>; company?: { itemName: (id: string) => string } }) {
+function TargetsCard({ targets, monthKeys, budget, company, onOpen }: { onOpen?: (title: string, items: string[] | null, value: number, range: [number, number]) => void; targets: Targets; monthKeys: string[]; budget: Array<{ item: string; amounts: number[] }>; company?: { itemName: (id: string) => string } }) {
   const { lang, txt } = useI18n();
   const T = (en: string, ar: string) => (lang === 'ar' ? ar : en);
   if (!targets.lines.length) return null;
   const c = compareTargets(targets, monthKeys, budget);
   if (!c.years.length) return null;
-  const cell = (y: { year: string; target: number; budget: number }, earns: boolean) => {
+  const span = (year: string): [number, number] => { const at = monthKeys.map((k, i) => (k.startsWith(year) ? i : -1)).filter((i) => i >= 0); return [at[0], at[at.length - 1]]; };
+  const cell = (y: { year: string; target: number; budget: number }, earns: boolean, name: string, items: string[] | null) => {
     const d = y.budget - y.target, bad = earns ? d < 0 : d > 0, pct = y.target ? Math.round((d / y.target) * 100) : null;
-    return <Fragment key={y.year}><td className="n num">{acc(y.target)}</td><td className="n num">{acc(y.budget)}</td>
+    return <Fragment key={y.year}><td className="n num">{acc(y.target)}</td><td className="n num"><Num on={onOpen && y.budget ? () => onOpen(name + ' · ' + y.year, items, y.budget, span(y.year)) : undefined}>{acc(y.budget)}</Num></td>
       <td className={'n num ' + (y.budget && bad && Math.abs(d) > Math.abs(y.target) * 0.05 ? 'warn-t' : '')}>{!y.budget && y.target ? <span className="sub">{T('not entered', 'لم يُدخل')}</span> : Math.abs(d) < 0.5 ? T('on target', 'مطابق') : (d > 0 ? '+' : '') + acc(d) + (pct === null ? '' : ` (${pct > 0 ? '+' : ''}${pct}%)`)}</td></Fragment>;
   };
   const NAMES: Record<TargetKind, string> = { revenue: T('Revenue', 'الإيرادات'), cogs: T('Cost of sales', 'تكلفة المبيعات'), opex: T('Operating costs', 'المصاريف التشغيلية'), zakat: T('Zakat', 'الزكاة'), noncash: T('Non-cash', 'غير نقدي'), capex: T('Capital spending', 'النفقات الرأسمالية'), financing: T('Financing', 'التمويل') };
@@ -516,8 +526,8 @@ function TargetsCard({ targets, monthKeys, budget, company }: { targets: Targets
       <div className="khz-scroll"><table className="tbl guide-tbl">
         <thead><tr><th rowSpan={2}>{T('Plan line', 'بند الخطة')}</th>{c.years.map((y) => <th key={y} colSpan={3} className="n">{y}</th>)}</tr>
           <tr>{c.years.map((y) => <Fragment key={y}><th className="n">{T('Target', 'المستهدف')}</th><th className="n">{T('Budget', 'الميزانية')}</th><th className="n">{T('Difference', 'الفرق')}</th></Fragment>)}</tr></thead>
-        <tbody>{c.rows.map((x) => <tr key={x.id}><td style={{ minWidth: 190 }}>{txt(x.name)}<div className="sub">{NAMES[x.kind]}</div></td>{x.years.map((y) => cell(y, x.kind === 'revenue'))}</tr>)}
-          {company && <tr><td><b>{T('EBITDA (before zakat)', 'الأرباح قبل الفوائد والزكاة والإهلاك')}</b></td>{c.ebitda.map((y) => cell(y, true))}</tr>}</tbody></table></div>
+        <tbody>{c.rows.map((x) => <tr key={x.id}><td style={{ minWidth: 190 }}>{txt(x.name)}<div className="sub">{NAMES[x.kind]}</div></td>{x.years.map((y) => cell(y, x.kind === 'revenue', txt(x.name), targets.lines.find((l) => l.id === x.id)?.items || []))}</tr>)}
+          {company && <tr><td><b>{T('EBITDA (before zakat)', 'الأرباح قبل الفوائد والزكاة والإهلاك')}</b></td>{c.ebitda.map((y) => cell(y, true, 'EBITDA', null))}</tr>}</tbody></table></div>
       {company && c.outside.length > 0 && <p className="sub" style={{ marginTop: 8 }}>{T('Budgeted but not in the plan, so not counted above: ', 'في الميزانية وليست في الخطة، لذا لا تُحتسب أعلاه: ')}{c.outside.map(company.itemName).join(lang === 'ar' ? '، ' : ', ')}</p>}
       {company && targets.note && <p className="sub" style={{ marginTop: 8 }}>{targets.note}</p>}
     </section>
@@ -661,7 +671,8 @@ function LineCard({ line: l, item: it, groups, regions, months, editable, guide,
  * lines (so it never shows another department). Totals, the shape of the year, items against the bank guide,
  * cities, quarters, people, and a list of things worth a second look. Downloads as CSV and prints cleanly.
  */
-function DeptReport({ meta, dept, deptName, cycleName, lines, positions, months, regionName, study, plan, status }: {
+function DeptReport({ meta, dept, deptName, cycleName, lines, positions, months, regionName, study, plan, status, see }: {
+  see: (title: string, measure: DrillMeasure, value?: number, filter?: BudgetFilter, month?: number) => void;
   meta: Meta; dept: string; deptName: string; cycleName: string; lines: Line[]; positions: Position[]; months: string[]; regionName: (id: string) => string;
   study: Study; plan: DeptPlan; status: Status;
 }) {
@@ -722,11 +733,11 @@ function DeptReport({ meta, dept, deptName, cycleName, lines, positions, months,
       </section>
 
       <div className="an-kpis dr-kpis">
-        <div className="an-kpi t-brand"><span className="l">{T('Total for the year', 'إجمالي السنة')}</span><span className="v num"><CountUp value={total} format={(v) => m(v)} /></span><span className="s">{items.length} {T('items', 'بندًا')} · {lines.length} {T('lines', 'سطرًا')}</span></div>
+        <div className="an-kpi t-brand"><span className="l">{T('Total for the year', 'إجمالي السنة')}</span><span className="v num"><Num on={() => see(deptName, 'all', total)}><CountUp value={total} format={(v) => m(v)} /></Num></span><span className="s">{items.length} {T('items', 'بندًا')} · {lines.length} {T('lines', 'سطرًا')}</span></div>
         <div className="an-kpi t-brand"><span className="l">{T('Average a month', 'المتوسط الشهري')}</span><span className="v num">{m(avg)}</span><span className="s">{T('peak ', 'الأعلى ')}{monthLabel(months[peak], lang)} · {T('lowest ', 'الأدنى ')}{monthLabel(months[low], lang)}</span></div>
-        {rev > 0 && <div className="an-kpi t-rec"><span className="l">{T('Revenue', 'الإيرادات')}</span><span className="v num">{m(rev)}</span><span className="s">{m(rev / n)} {T('a month', 'شهريًا')}</span></div>}
-        <div className="an-kpi t-pay"><span className="l">{T('Running costs', 'المصاريف التشغيلية')}</span><span className="v num">{m(cost)}</span><span className="s">{total ? Math.round((cost / total) * 100) : 0}% {T('of the total', 'من الإجمالي')}</span></div>
-        {capex > 0 && <div className="an-kpi t-brand"><span className="l">{T('Capex', 'الرأسمالية')}</span><span className="v num">{m(capex)}</span><span className="s">{T('one-off investment', 'استثمار لمرة واحدة')}</span></div>}
+        {rev > 0 && <div className="an-kpi t-rec"><span className="l">{T('Revenue', 'الإيرادات')}</span><span className="v num"><Num on={() => see(T('Revenue', 'الإيرادات'), 'revenue', rev)}>{m(rev)}</Num></span><span className="s">{m(rev / n)} {T('a month', 'شهريًا')}</span></div>}
+        <div className="an-kpi t-pay"><span className="l">{T('Running costs', 'المصاريف التشغيلية')}</span><span className="v num"><Num on={() => see(T('Running costs', 'المصاريف التشغيلية'), 'costs', cost)}>{m(cost)}</Num></span><span className="s">{total ? Math.round((cost / total) * 100) : 0}% {T('of the total', 'من الإجمالي')}</span></div>
+        {capex > 0 && <div className="an-kpi t-brand"><span className="l">{T('Capex', 'الرأسمالية')}</span><span className="v num"><Num on={() => see(T('Capex', 'الرأسمالية'), 'capex', capex)}>{m(capex)}</Num></span><span className="s">{T('one-off investment', 'استثمار لمرة واحدة')}</span></div>}
         {heads > 0 && <div className="an-kpi t-brand"><span className="l">{T('Headcount', 'عدد الموظفين')}</span><span className="v num">{heads}</span><span className="s">{T('Saudi ', 'سعودي ')}{saudi} · {Math.round((saudi / heads) * 100)}%</span></div>}
       </div>
 
@@ -734,18 +745,18 @@ function DeptReport({ meta, dept, deptName, cycleName, lines, positions, months,
         <h2>{T('Month by month', 'شهرًا بشهر')}</h2>
         <p className="sub">{T('The shape of the year. The line is the running total.', 'شكل السنة. الخط هو الإجمالي التراكمي.')}</p>
         <MonthColumns months={months.map((k) => monthLabel(k, lang))} revenue={months.map((_, k) => sum(lines.filter((l) => kindOf(l) === 'revenue').map((l) => l.amounts[k] || 0)))} costs={months.map((_, k) => sum(lines.filter((l) => kindOf(l) !== 'revenue').map((l) => l.amounts[k] || 0)))}
-          line={monthTot.map((_, k) => sum(monthTot.slice(0, k + 1)) / Math.max(1, k + 1))} labels={{ revenue: T('Revenue', 'الإيرادات'), costs: T('Costs and capex', 'التكاليف والرأسمالية'), line: T('Average so far', 'المتوسط حتى الشهر') }} />
+          line={monthTot.map((_, k) => sum(monthTot.slice(0, k + 1)) / Math.max(1, k + 1))} labels={{ revenue: T('Revenue', 'الإيرادات'), costs: T('Costs and capex', 'التكاليف والرأسمالية'), line: T('Average so far', 'المتوسط حتى الشهر') }} onPick={(i) => see(deptName, 'all', monthTot[i], undefined, i)} />
         <div className="dr-quarters">{quarters.map((v, q) => <div key={q}><span>{T(`Quarter ${q + 1}`, `الربع ${q + 1}`)}</span><b className="num">{m(v)}</b><i style={{ width: (total ? (v / Math.max(...quarters)) * 100 : 0) + '%' }} /></div>)}</div>
       </section>
 
       <div className="grid dr-two" style={{ marginTop: 20 }}>
         <section className="card">
           <h2>{T('Where it goes', 'أين يذهب')}</h2>
-          <Donut parts={[...groups.entries()].sort((a, b) => b[1] - a[1]).map(([g, v], i) => ({ id: g, label: g, value: v, color: deptColor(i) }))} center={m(total)} sub={T('by group', 'حسب المجموعة')} />
+          <Donut parts={[...groups.entries()].sort((a, b) => b[1] - a[1]).map(([g, v], i) => ({ id: g, label: g, value: v, color: deptColor(i) }))} center={m(total)} sub={T('by group', 'حسب المجموعة')} onPick={(g) => see(g, 'all', groups.get(g), { item: items.filter((i) => i.group === g).map((i) => i.id) })} />
         </section>
         <section className="card">
           <h2>{T('By city', 'حسب المدينة')}</h2>
-          <HBars rows={[...cities.entries()].sort((a, b) => b[1] - a[1]).map(([r, v]) => ({ id: r, label: regionName(r), a: v }))} labels={{ a: T('Total for the year', 'إجمالي السنة') }} />
+          <HBars rows={[...cities.entries()].sort((a, b) => b[1] - a[1]).map(([r, v]) => ({ id: r, label: regionName(r), a: v }))} labels={{ a: T('Total for the year', 'إجمالي السنة') }} onPick={(r) => see(regionName(r), 'all', cities.get(r), { region: r })} />
         </section>
       </div>
 
@@ -777,14 +788,14 @@ function DeptReport({ meta, dept, deptName, cycleName, lines, positions, months,
           <thead><tr><th>{T('Item', 'البند')}</th><th className="n">{T('Total', 'الإجمالي')}</th><th className="n">{T('Share', 'النسبة')}</th><th className="n">{T('A month', 'شهريًا')}</th><th className="n">{T('Lowest – highest month', 'أدنى – أعلى شهر')}</th><th className="n">{T('Guide a month', 'الإرشاد')}</th><th className="n">{T('Difference', 'الفرق')}</th></tr></thead>
           <tbody>{items.map((i) => <tr key={i.id}>
             <td><b>{i.name}</b><div className="sub">{i.group}{i.kind ? ' · ' + txt(KIND_NAMES[i.kind]) : ''}</div></td>
-            <td className="n num">{acc(i.t)}</td>
+            <td className="n num"><Num on={() => see(i.name, 'all', i.t, { item: i.id })}>{acc(i.t)}</Num></td>
             <td className="n"><span className="dr-share"><i style={{ width: (total ? (i.t / total) * 100 : 0) + '%' }} /></span>{total ? ((i.t / total) * 100).toFixed(1) : '0'}%</td>
             <td className="n num">{acc(i.avg)}</td>
             <td className="n num sub">{acc(i.min)} – {acc(i.max)}</td>
             <td className="n num">{i.guide ? acc(i.guide) : '–'}</td>
             <td className={'n num ' + (i.diff !== null && Math.abs(i.diff) > 0.1 ? 'warn-t' : '')}>{i.diff === null ? '–' : (i.diff > 0 ? '+' : '') + Math.round(i.diff * 100) + '%'}</td>
           </tr>)}
-            <tr className="tot"><td>{T('Total', 'الإجمالي')}</td><td className="n num">{acc(total)}</td><td className="n">100%</td><td className="n num">{acc(avg)}</td><td /><td /><td /></tr>
+            <tr className="tot"><td>{T('Total', 'الإجمالي')}</td><td className="n num"><Num on={() => see(deptName, 'all', total)}>{acc(total)}</Num></td><td className="n">100%</td><td className="n num">{acc(avg)}</td><td /><td /><td /></tr>
           </tbody></table></div>
       </section>
 
@@ -959,7 +970,7 @@ export function CompanyBudget() {
   const T = (en: string, ar: string) => (lang === 'ar' ? ar : en);
   const nav = useNavigate();
   const { meta } = useBudgetMeta();
-  const [preview, setPreview] = useState(false), [r, setR] = useState<{ cycle: Cycle; included: Array<{ department: string; status: string; revision: number }>; budget: Consolidated } | null>(null), [e, setE] = useState('');
+  const [preview, setPreview] = useState(false), drill = useBudgetDrill(cycleId, meta, preview ? 'preview' : 'approved'), [r, setR] = useState<{ cycle: Cycle; included: Array<{ department: string; status: string; revision: number }>; budget: Consolidated } | null>(null), [e, setE] = useState('');
   useEffect(() => { api('GET', `/api/budget/cycles/${cycleId}/consolidated${preview ? '?include=submitted' : ''}`).then(setR).catch((x) => setE(err(x.code))); }, [cycleId, preview, err]);
   if (e) return <p className="msg err">{e}</p>;
   if (!r || !meta) return <Loading />;
@@ -970,7 +981,11 @@ export function CompanyBudget() {
   const gp = keys.map((_, k) => b.total.revenue[k] - b.total.cogs[k]);
   const ebitda = keys.map((_, k) => gp[k] - b.total.opex[k] - b.ebitdaNoncash[k]);
   const after = keys.map((_, k) => ebitda[k] - b.total.capex[k] - b.total.financing[k]);
-  const row = (label: string, a: number[], cls = '') => <tr className={cls}><td className="lab">{label}</td>{a.map((v, k) => <td key={k}>{acc(v)}</td>)}<td><b>{acc(sum(a))}</b></td></tr>;
+  // every figure on this page opens to the lines behind it, on the same budgets the page adds up
+  const see = (title: string, measure: DrillMeasure, value?: number, filter?: BudgetFilter, month?: number) => drill({ title, measure, value, filter, month });
+  const itemM = (id: string): DrillMeasure => { const it = meta.pack.items.find((x) => x.id === id); return it ? measureOf(it) : 'spend'; };
+  const manyM = (ids: string[]): DrillMeasure => { const all = new Set(ids.map(itemM)); return all.size === 1 ? [...all][0] : 'all'; };
+  const row = (label: string, a: number[], cls = '', mz?: DrillMeasure) => <tr className={cls}><td className="lab">{label}</td>{a.map((v, k) => <td key={k}><Num on={mz && v ? () => see(label, mz, v, undefined, k) : undefined}>{acc(v)}</Num></td>)}<td><b><Num on={mz && (() => see(label, mz, sum(a)))}>{acc(sum(a))}</Num></b></td></tr>;
   const csv = () => {
     const head = ['Department', 'Item', 'Kind', ...keys, 'Total'];
     const rows = b.byItem.map((x) => [dName(x.dept), iName(x.item), x.kind, ...x.amounts.map(String), String(x.total)]);
@@ -992,60 +1007,61 @@ export function CompanyBudget() {
           <button type="button" className="btn ghost" onClick={() => nav('/budget')}>{T('Departments', 'الإدارات')}</button>
         </div>
       </div>
-      {meta.targets && <TargetsCard targets={meta.targets} monthKeys={keys} budget={b.byItem} company={{ itemName: iName }} />}
+      {meta.targets && <TargetsCard targets={meta.targets} monthKeys={keys} budget={b.byItem} company={{ itemName: iName }} onOpen={(title, items, value, range) => drill({ title, measure: items ? manyM(items) : 'ebitda', filter: { item: items || meta.targets!.lines.filter((l) => ['revenue', 'cogs', 'opex'].includes(l.kind)).flatMap((l) => l.items) }, value, range })} />}
       <div className="an-kpis">
-        <div className="an-kpi t-rec"><span className="l">{T('Revenue', 'الإيرادات')}</span><span className="v num"><CountUp value={b.kpi.revenue} format={m} /></span></div>
-        <div className="an-kpi t-brand"><span className="l">{T('Gross profit', 'مجمل الربح')}</span><span className="v num"><CountUp value={b.kpi.grossProfit} format={m} /></span><span className="s">{b.kpi.revenue ? ((b.kpi.grossProfit / b.kpi.revenue) * 100).toFixed(1) + '%' : '–'}</span></div>
-        <div className="an-kpi t-brand"><span className="l">EBITDA</span><span className="v num"><CountUp value={b.kpi.ebitda} format={m} /></span><span className="s">{b.kpi.revenue ? ((b.kpi.ebitda / b.kpi.revenue) * 100).toFixed(1) + '%' : '–'}</span></div>
-        <div className="an-kpi t-pay"><span className="l">{T('Capex', 'النفقات الرأسمالية')}</span><span className="v num"><CountUp value={b.kpi.capex} format={m} /></span></div>
-        <div className="an-kpi t-brand"><span className="l">{T('After capex and financing', 'بعد الرأسمالية والتمويل')}</span><span className="v num">{m(b.kpi.netAfterCapex)}</span></div>
+        <div className="an-kpi t-rec"><span className="l">{T('Revenue', 'الإيرادات')}</span><span className="v num"><Num on={() => see(T('Revenue', 'الإيرادات'), 'revenue', b.kpi.revenue)}><CountUp value={b.kpi.revenue} format={m} /></Num></span></div>
+        <div className="an-kpi t-brand"><span className="l">{T('Gross profit', 'مجمل الربح')}</span><span className="v num"><Num on={() => see(T('Gross profit', 'مجمل الربح'), 'grossProfit', b.kpi.grossProfit)}><CountUp value={b.kpi.grossProfit} format={m} /></Num></span><span className="s">{b.kpi.revenue ? ((b.kpi.grossProfit / b.kpi.revenue) * 100).toFixed(1) + '%' : '–'}</span></div>
+        <div className="an-kpi t-brand"><span className="l">EBITDA</span><span className="v num"><Num on={() => see('EBITDA', 'ebitda', b.kpi.ebitda)}><CountUp value={b.kpi.ebitda} format={m} /></Num></span><span className="s">{b.kpi.revenue ? ((b.kpi.ebitda / b.kpi.revenue) * 100).toFixed(1) + '%' : '–'}</span></div>
+        <div className="an-kpi t-pay"><span className="l">{T('Capex', 'النفقات الرأسمالية')}</span><span className="v num"><Num on={() => see(T('Capex', 'النفقات الرأسمالية'), 'capex', b.kpi.capex)}><CountUp value={b.kpi.capex} format={m} /></Num></span></div>
+        <div className="an-kpi t-brand"><span className="l">{T('After capex and financing', 'بعد الرأسمالية والتمويل')}</span><span className="v num"><Num on={() => see(T('After capex and financing', 'بعد الرأسمالية والتمويل'), 'after', b.kpi.netAfterCapex)}>{m(b.kpi.netAfterCapex)}</Num></span></div>
         <div className="an-kpi t-brand"><span className="l">{T('Saudi share of headcount', 'نسبة السعوديين')}</span><span className="v num">{b.kpi.saudiShare === null ? '–' : (b.kpi.saudiShare * 100).toFixed(1) + '%'}</span></div>
       </div>
       <div className="bgt-dash">
         <section className="card wide"><h2>{T('Revenue, costs and EBITDA by month', 'الإيرادات والتكاليف وEBITDA شهريًا')}</h2>
-          <MonthColumns months={keys.map((k) => monthLabel(k, lang))} revenue={b.total.revenue} costs={keys.map((_, k) => b.total.cogs[k] + b.total.opex[k] + b.ebitdaNoncash[k])} line={ebitda}
+          <MonthColumns months={keys.map((k) => monthLabel(k, lang))} revenue={b.total.revenue} costs={keys.map((_, k) => b.total.cogs[k] + b.total.opex[k] + b.ebitdaNoncash[k])} line={ebitda} onPick={(i) => see('EBITDA', 'ebitda', ebitda[i], undefined, i)}
             labels={{ revenue: T('Revenue', 'الإيرادات'), costs: T('Cost of sales and running costs', 'تكلفة المبيعات والمصاريف'), line: 'EBITDA' }} /></section>
         {sum(b.total.revenue) > 0 && <section className="card wide"><h2>{T('Where the revenue goes', 'أين تذهب الإيرادات')}</h2>
           <p className="sub">{T('Every riyal of budgeted revenue, followed to gas and cost of sales, to the running costs of each department, and to what is left as EBITDA. Hover a band.', 'كل ريال من الإيرادات المخططة حتى الغاز وتكلفة المبيعات ومصاريف كل إدارة وما يتبقى EBITDA. مرّر على أي مسار.')}</p>
           <MoneyFlow source={{ label: T('Revenue', 'الإيرادات'), value: sum(b.total.revenue) }} labels={{ share: T('of revenue', 'من الإيرادات') }}
+            onPick={(id) => (id === 'source' ? see(T('Revenue', 'الإيرادات'), 'revenue', b.kpi.revenue) : id === 'cogs' ? see(T('Gas and cost of sales', 'الغاز وتكلفة المبيعات'), 'cogs', sum(b.total.cogs)) : id === 'ebitda' ? see('EBITDA', 'ebitda', b.kpi.ebitda) : see(dName(id), 'overhead', sum(b.byDept[id]?.opex || []) + sum(b.byDept[id]?.noncash || []), { dept: id }))}
             flows={[
               { id: 'cogs', label: T('Gas and cost of sales', 'الغاز وتكلفة المبيعات'), value: sum(b.total.cogs), color: 'var(--pay)' },
               ...meta.pack.allDepartments.map((d, i) => ({ id: d.id, label: txt(d.name), color: deptColor(i), value: (() => { const k = b.byDept[d.id]; return k ? sum(k.opex) + sum(k.noncash) : 0; })() })),
               { id: 'ebitda', label: 'EBITDA', value: Math.max(0, sum(b.total.revenue) - sum(b.total.cogs) - sum(b.total.opex) - sum(b.ebitdaNoncash)), color: 'var(--good)' }
             ]} /></section>}
         <section className="card"><h2>{T('Spending by department', 'الإنفاق حسب الإدارة')}</h2><p className="sub">{T('Costs and capex. Hover a slice for its share.', 'التكاليف والرأسمالية. مرّر على الجزء لرؤية نسبته.')}</p>
-          <Donut center={(() => { const t = Object.values(b.byDept).reduce((a, k) => a + sum(k.cogs) + sum(k.opex) + sum(k.noncash) + sum(k.financing) + sum(k.capex), 0); return t >= 1e6 ? (t / 1e6).toFixed(1) + 'M' : Math.round(t / 1e3) + 'k'; })()} sub={T('SAR, whole round', 'ريال، الدورة كاملة')}
+          <Donut center={(() => { const t = Object.values(b.byDept).reduce((a, k) => a + sum(k.cogs) + sum(k.opex) + sum(k.noncash) + sum(k.financing) + sum(k.capex), 0); return t >= 1e6 ? (t / 1e6).toFixed(1) + 'M' : Math.round(t / 1e3) + 'k'; })()} sub={T('SAR, whole round', 'ريال، الدورة كاملة')} onPick={(id) => see(dName(id), 'spend', undefined, { dept: id })}
             parts={meta.pack.allDepartments.map((d, i) => ({ id: d.id, label: txt(d.name), color: deptColor(i), value: (() => { const k = b.byDept[d.id]; return k ? sum(k.cogs) + sum(k.opex) + sum(k.noncash) + sum(k.financing) + sum(k.capex) : 0; })() })).filter((p) => p.value > 0)} /></section>
         <section className="card"><h2>{T('Revenue and costs by city', 'الإيرادات والتكاليف حسب المدينة')}</h2>
-          <HBars labels={{ a: T('Revenue', 'الإيرادات'), b: T('Costs', 'التكاليف') }} rows={Object.entries(b.byRegion).map(([c, v]) => ({ id: c, label: rName(c), a: sum(v.revenue), b: sum(v.costs) })).sort((x, y) => (y.a + (y.b || 0)) - (x.a + (x.b || 0)))} /></section>
+          <HBars onPick={(id, w) => see(rName(id), w === 'a' ? 'revenue' : 'costs', sum(w === 'a' ? b.byRegion[id].revenue : b.byRegion[id].costs), { region: id })} labels={{ a: T('Revenue', 'الإيرادات'), b: T('Costs', 'التكاليف') }} rows={Object.entries(b.byRegion).map(([c, v]) => ({ id: c, label: rName(c), a: sum(v.revenue), b: sum(v.costs) })).sort((x, y) => (y.a + (y.b || 0)) - (x.a + (x.b || 0)))} /></section>
       </div>
       <ScenarioStudio b={b} />
       <KeyRatios b={b} />
-      <CompanyHeat b={b} keys={keys} dName={dName} iName={iName} />
+      <CompanyHeat b={b} keys={keys} dName={dName} iName={iName} onOpen={(title, filter, value, month) => see(title, filter.item ? itemM(filter.item as string) : 'spend', value, filter, month)} />
       <section className="card" style={{ marginTop: 20 }}>
         <h2>{T('Month by month', 'شهرًا بشهر')}</h2>
         <div className="ledger-wrap" style={{ marginTop: 12 }}><table className="ledger">
           <thead><tr><th className="lab" />{keys.map((k) => <th key={k}>{monthLabel(k, lang)}</th>)}<th>{T('Total', 'الإجمالي')}</th></tr></thead>
           <tbody>
-            {row(txt(KIND_NAMES.revenue), b.total.revenue)}{row(txt(KIND_NAMES.cogs), b.total.cogs)}{row(T('Gross profit', 'مجمل الربح'), gp, 'tot')}
-            {row(txt(KIND_NAMES.opex), b.total.opex)}{row(T('End of service (non-cash)', 'نهاية الخدمة (غير نقدي)'), b.ebitdaNoncash)}{row('EBITDA', ebitda, 'key')}
-            {row(txt(KIND_NAMES.capex), b.total.capex)}{row(txt(KIND_NAMES.financing), b.total.financing)}{row(T('After capex and financing', 'بعد الرأسمالية والتمويل'), after, 'key')}
+            {row(txt(KIND_NAMES.revenue), b.total.revenue, '', 'revenue')}{row(txt(KIND_NAMES.cogs), b.total.cogs, '', 'cogs')}{row(T('Gross profit', 'مجمل الربح'), gp, 'tot', 'grossProfit')}
+            {row(txt(KIND_NAMES.opex), b.total.opex, '', 'opex')}{row(T('End of service (non-cash)', 'نهاية الخدمة (غير نقدي)'), b.ebitdaNoncash, '', 'eosb')}{row('EBITDA', ebitda, 'key', 'ebitda')}
+            {row(txt(KIND_NAMES.capex), b.total.capex, '', 'capex')}{row(txt(KIND_NAMES.financing), b.total.financing, '', 'financing')}{row(T('After capex and financing', 'بعد الرأسمالية والتمويل'), after, 'key', 'after')}
           </tbody></table></div>
       </section>
       <div className="bgt-two">
         <section className="card"><h2>{T('By department', 'حسب الإدارة')}</h2>
           <div className="khz-scroll"><table className="tbl"><thead><tr><th>{T('Department', 'الإدارة')}</th><th className="n">{T('Revenue', 'الإيرادات')}</th><th className="n">{T('Costs', 'التكاليف')}</th><th className="n">{T('Capex', 'الرأسمالية')}</th></tr></thead>
-            <tbody>{Object.entries(b.byDept).map(([d, k]) => <tr key={d}><td><Link className="link" to={`/budget/${cycleId}/${d}`}>{dName(d)}</Link> <span className="sub">{r.included.find((x) => x.department === d)?.status === 'submitted' ? T('(waiting)', '(بانتظار)') : ''}</span></td><td className="n num">{acc(sum(k.revenue))}</td><td className="n num">{acc(sum(k.cogs) + sum(k.opex) + sum(k.noncash) + sum(k.financing))}</td><td className="n num">{acc(sum(k.capex))}</td></tr>)}</tbody></table></div>
+            <tbody>{Object.entries(b.byDept).map(([d, k]) => <tr key={d}><td><Link className="link" to={`/budget/${cycleId}/${d}`}>{dName(d)}</Link> <span className="sub">{r.included.find((x) => x.department === d)?.status === 'submitted' ? T('(waiting)', '(بانتظار)') : ''}</span></td><td className="n num"><Num on={() => see(dName(d), 'revenue', sum(k.revenue), { dept: d })}>{acc(sum(k.revenue))}</Num></td><td className="n num"><Num on={() => see(dName(d), 'costs', sum(k.cogs) + sum(k.opex) + sum(k.noncash) + sum(k.financing), { dept: d })}>{acc(sum(k.cogs) + sum(k.opex) + sum(k.noncash) + sum(k.financing))}</Num></td><td className="n num"><Num on={() => see(dName(d), 'capex', sum(k.capex), { dept: d })}>{acc(sum(k.capex))}</Num></td></tr>)}</tbody></table></div>
         </section>
         <section className="card"><h2>{T('By city', 'حسب المدينة')}</h2>
           <div className="khz-scroll"><table className="tbl"><thead><tr><th>{T('City', 'المدينة')}</th><th className="n">{T('Revenue', 'الإيرادات')}</th><th className="n">{T('Costs', 'التكاليف')}</th><th className="n">{T('Margin', 'الهامش')}</th><th className="n">{T('Capex', 'الرأسمالية')}</th></tr></thead>
-            <tbody>{Object.entries(b.byRegion).map(([c, v]) => <tr key={c}><td>{rName(c)}</td><td className="n num">{acc(sum(v.revenue))}</td><td className="n num">{acc(sum(v.costs))}</td><td className="n num">{acc(sum(v.revenue) - sum(v.costs))}</td><td className="n num">{acc(sum(v.capex))}</td></tr>)}</tbody></table></div>
+            <tbody>{Object.entries(b.byRegion).map(([c, v]) => <tr key={c}><td>{rName(c)}</td><td className="n num"><Num on={() => see(rName(c), 'revenue', sum(v.revenue), { region: c })}>{acc(sum(v.revenue))}</Num></td><td className="n num"><Num on={() => see(rName(c), 'costs', sum(v.costs), { region: c })}>{acc(sum(v.costs))}</Num></td><td className="n num"><Num on={() => see(rName(c), 'margin', sum(v.revenue) - sum(v.costs), { region: c })}>{acc(sum(v.revenue) - sum(v.costs))}</Num></td><td className="n num"><Num on={() => see(rName(c), 'capex', sum(v.capex), { region: c })}>{acc(sum(v.capex))}</Num></td></tr>)}</tbody></table></div>
         </section>
       </div>
       <div className="bgt-two">
         <section className="card"><h2>{T('Largest items', 'أكبر البنود')}</h2>
           <div className="khz-scroll"><table className="tbl"><thead><tr><th>{T('Item', 'البند')}</th><th>{T('Department', 'الإدارة')}</th><th className="n">{T('Total', 'الإجمالي')}</th></tr></thead>
-            <tbody>{b.byItem.slice(0, 15).map((x) => <tr key={x.item}><td>{iName(x.item)} <span className="sub">· {txt(KIND_NAMES[x.kind])}</span></td><td>{dName(x.dept)}</td><td className="n num">{acc(x.total)}</td></tr>)}</tbody></table></div>
+            <tbody>{b.byItem.slice(0, 15).map((x) => <tr key={x.item}><td>{iName(x.item)} <span className="sub">· {txt(KIND_NAMES[x.kind])}</span></td><td>{dName(x.dept)}</td><td className="n num"><Num on={() => see(iName(x.item), itemM(x.item), x.total, { item: x.item })}>{acc(x.total)}</Num></td></tr>)}</tbody></table></div>
         </section>
         <section className="card"><h2>{T('Headcount', 'أعداد الموظفين')}</h2>
           {b.headcount.length === 0 ? <p className="empty">{T('No approved HR positions yet.', 'لا توجد وظائف معتمدة بعد.')}</p> :
@@ -1059,7 +1075,8 @@ export function CompanyBudget() {
 }
 
 /** The owner's comparison of departments: how much each asks for, how far along each is, and the share of the total. */
-function DeptGlance({ departments }: { departments: any[] }) {
+function DeptGlance({ departments, cycleId, meta }: { departments: any[]; cycleId: string; meta: Meta }) {
+  const drill = useBudgetDrill(cycleId, meta, 'latest');
   const { lang, txt } = useI18n();
   const T = (en: string, ar: string) => (lang === 'ar' ? ar : en);
   const rows = departments.map((d, i) => ({ id: d.department, name: txt(d.name), costs: d.totals?.costs || 0, capex: d.totals?.capex || 0, revenue: d.totals?.revenue || 0, status: d.status as Status, p: progressOf(d), color: deptColor(i) }));
@@ -1072,14 +1089,14 @@ function DeptGlance({ departments }: { departments: any[] }) {
       <div className="an-kpis sm" style={{ marginTop: 14 }}>
         <div className="an-kpi sm t-brand"><span className="l">{T('Approved', 'معتمدة')}</span><span className="v num">{approved} / {rows.length}</span></div>
         <div className="an-kpi sm t-brand"><span className="l">{T('Waiting for you', 'بانتظارك')}</span><span className="v num">{waiting}</span></div>
-        <div className="an-kpi sm t-pay"><span className="l">{T('Costs and capex asked', 'التكاليف والرأسمالية المطلوبة')}</span><span className="v num">{m(total)}</span></div>
-        {revenue > 0 && <div className="an-kpi sm t-rec"><span className="l">{T('Revenue planned', 'الإيرادات المخططة')}</span><span className="v num">{m(revenue)}</span><span className="s">{T('cost to revenue ', 'التكلفة إلى الإيراد ')}{revenue ? Math.round((total / revenue) * 100) : 0}%</span></div>}
+        <div className="an-kpi sm t-pay"><span className="l">{T('Costs and capex asked', 'التكاليف والرأسمالية المطلوبة')}</span><span className="v num"><Num on={() => drill({ title: T('Costs and capex asked', 'التكاليف والرأسمالية المطلوبة'), measure: 'spend' })}>{m(total)}</Num></span></div>
+        {revenue > 0 && <div className="an-kpi sm t-rec"><span className="l">{T('Revenue planned', 'الإيرادات المخططة')}</span><span className="v num"><Num on={() => drill({ title: T('Revenue planned', 'الإيرادات المخططة'), measure: 'revenue' })}>{m(revenue)}</Num></span><span className="s">{T('cost to revenue ', 'التكلفة إلى الإيراد ')}{revenue ? Math.round((total / revenue) * 100) : 0}%</span></div>}
       </div>
       <ul className="dg-rows">{rows.map((r, i) => (
         <li key={r.id} style={{ animationDelay: i * 45 + 'ms' }}>
           <span className="dg-name"><i style={{ background: r.color }} />{r.name}</span>
           <span className="dg-bar"><i style={{ width: (spend[i] / max) * 100 + '%', background: r.color }} /></span>
-          <b className="num">{m(spend[i])}</b>
+          <b className="num"><Num on={() => drill({ title: r.name, measure: 'spend', filter: { dept: r.id } })}>{m(spend[i])}</Num></b>
           <span className="dg-share sub">{total ? Math.round((spend[i] / total) * 100) : 0}%</span>
           <span className={'dg-prog ' + r.status}><i style={{ width: Math.round(r.p * 100) + '%' }} /><em>{Math.round(r.p * 100)}%</em></span>
         </li>))}</ul>
@@ -1092,7 +1109,7 @@ function DeptGlance({ departments }: { departments: any[] }) {
  * The owner's company view: spending by department and month as a heat map (darker = more), the ten biggest items,
  * and the company budget against the bank history item by item.
  */
-function CompanyHeat({ b, keys, dName, iName }: { b: Consolidated; keys: string[]; dName: (id: string) => string; iName: (id: string) => string }) {
+function CompanyHeat({ b, keys, dName, iName, onOpen }: { onOpen: (title: string, filter: BudgetFilter, value?: number, month?: number) => void; b: Consolidated; keys: string[]; dName: (id: string) => string; iName: (id: string) => string }) {
   const { lang } = useI18n();
   const T = (en: string, ar: string) => (lang === 'ar' ? ar : en);
   const { meta } = useBudgetMeta();
@@ -1114,13 +1131,13 @@ function CompanyHeat({ b, keys, dName, iName }: { b: Consolidated; keys: string[
           <thead><tr><th />{keys.map((k) => <th key={k}>{monthLabel(k, lang)}</th>)}<th>{T('Total', 'الإجمالي')}</th></tr></thead>
           <tbody>{depts.map((d, r) => <tr key={d.id}><th>{d.name}</th>{d.cells.map((v, i) => {
             const a = v / max, id = d.id + i;
-            return <td key={i} onMouseEnter={() => setTip(id)} onMouseLeave={() => setTip(null)} style={{ background: `color-mix(in oklab, var(--brand) ${Math.round(8 + a * 80)}%, var(--surface))`, color: a > 0.55 ? '#fff' : 'var(--ink)', animationDelay: (r * keys.length + i) * 8 + 'ms' }} title={`${d.name} · ${monthLabel(keys[i], lang)} · ${acc(v)}`}>{tip === id ? acc(v) : v >= 1e6 ? (v / 1e6).toFixed(1) + 'M' : v >= 1e3 ? Math.round(v / 1e3) + 'k' : v ? Math.round(v) : ''}</td>;
-          })}<td className="hm-tot num">{m(sum(d.cells))}</td></tr>)}</tbody>
+            return <td key={i} className={v ? 'can' : ''} tabIndex={v ? 0 : undefined} onKeyDown={(e) => { if (v && e.key === 'Enter') onOpen(d.name, { dept: d.id }, v, i); }} onClick={() => v && onOpen(d.name, { dept: d.id }, v, i)} onMouseEnter={() => setTip(id)} onMouseLeave={() => setTip(null)} style={{ background: `color-mix(in oklab, var(--brand) ${Math.round(8 + a * 80)}%, var(--surface))`, color: a > 0.55 ? '#fff' : 'var(--ink)', animationDelay: (r * keys.length + i) * 8 + 'ms' }} title={`${d.name} · ${monthLabel(keys[i], lang)} · ${acc(v)}`}>{tip === id ? acc(v) : v >= 1e6 ? (v / 1e6).toFixed(1) + 'M' : v >= 1e3 ? Math.round(v / 1e3) + 'k' : v ? Math.round(v) : ''}</td>;
+          })}<td className="hm-tot num"><Num on={() => onOpen(d.name, { dept: d.id }, sum(d.cells))}>{m(sum(d.cells))}</Num></td></tr>)}</tbody>
         </table></div>
       </section>
       <div className="bgt-two">
         <section className="card"><h2>{T('The ten biggest items', 'أكبر عشرة بنود')}</h2>
-          <ul className="mx">{top.map((x, i) => <li key={x.dept + x.item} style={{ animationDelay: i * 40 + 'ms' }}><div className="mx-top"><span>{iName(x.item)} <span className="sub">· {dName(x.dept)}</span></span><b className="num">{m(x.total)}</b></div>
+          <ul className="mx">{top.map((x, i) => <li key={x.dept + x.item} style={{ animationDelay: i * 40 + 'ms' }}><div className="mx-top"><span>{iName(x.item)} <span className="sub">· {dName(x.dept)}</span></span><b className="num"><Num on={() => onOpen(iName(x.item), { item: x.item }, x.total)}>{m(x.total)}</Num></b></div>
             <div className="mx-bar"><i style={{ width: (x.total / topMax) * 100 + '%', background: 'var(--pay)' }} /></div></li>)}</ul></section>
         {vs.length > 0 && <section className="card"><h2>{T('Company budget against history', 'ميزانية الشركة مقابل التاريخ')}</h2>
           <p className="sub">{T('Average a month in the budget next to the bank history, for every item that has history.', 'المتوسط الشهري في الميزانية بجانب تاريخ البنك لكل بند له تاريخ.')}</p>

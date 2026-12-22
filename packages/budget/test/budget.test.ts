@@ -183,3 +183,26 @@ test('targets: yearly plan lines are checked, compared per calendar year, and sp
   for (const bad of [{ ...raw, source: '' }, { ...raw, years: ['2027', '2027'] }, { ...raw, years: ['27', '2028'] }, { ...raw, lines: [L('a', 'opex', ['nope'], [1, 1])] }, { ...raw, lines: [L('a', 'opex', ['op_rent'], [1])] }, { ...raw, lines: [L('a', 'opex', ['op_rent'], [-1, 1])] }, { ...raw, lines: [L('a', 'opex', ['op_rent'], [1, 1]), L('b', 'opex', ['op_rent'], [1, 1])] }, { ...raw, lines: [L('a', 'magic', ['op_rent'], [1, 1])] }, { ...raw, lines: [null] }])
     assert.throws(() => cleanTargets(KSA_LPG, bad), (e: any) => e.name !== 'TypeError' && !!e.code);
 });
+
+test('drill-down: every figure of the company budget opens to lines that add up to it, at every level', async () => {
+  const { consolidate, exploreRows, drillRows, drillGroup, drillTotal, drillFilter, drillNext } = await import('../src/index');
+  const n = 36, keys = Array.from({ length: n }, (_, i) => `${2027 + Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, '0')}`);
+  // one line of every item in the catalogue, in two cities, with halalas and different months
+  const entries = KSA_LPG.departments.map((d) => ({ dept: d.id, body: { positions: [], lines: KSA_LPG.items.filter((i) => i.dept === d.id).flatMap((it, j) => ['riyadh', 'company'].map((region, r) => ({ id: it.id + r, item: it.id, region, desc: '', amounts: keys.map((_, k) => Math.round((1000.37 * (j + 1) + 17.11 * k + r * 3.33) * 100) / 100) }))) } as any }));
+  const b = consolidate(KSA_LPG, keys, entries), rows = exploreRows(KSA_LPG, entries.map((e) => ({ ...e, status: 'approved', revision: 1 })));
+  const s = (a: number[]) => a.reduce((x, y) => x + y, 0), full: [number, number] = [0, n - 1];
+  const leaves = (m: any, f = {}): import('../src/index').DrillLeaf[] => drillRows(rows, m, f).map(({ row, sign }, i) => ({ by: { dept: { id: row.dept, label: row.dept }, region: { id: row.region, label: row.region }, item: { id: row.item, label: row.item }, line: { id: String(i), label: '' } }, values: row.amounts.map((v) => v * sign) }));
+  const near = (a: number, c: number, what: string) => assert.ok(Math.abs(a - c) < 0.05, `${what}: ${a} against ${c}`);
+  for (const [m, v] of [['revenue', b.kpi.revenue], ['grossProfit', b.kpi.grossProfit], ['ebitda', b.kpi.ebitda], ['capex', b.kpi.capex], ['financing', b.kpi.financing], ['after', b.kpi.netAfterCapex]] as const) near(drillTotal(leaves(m), full), v, m);
+  for (const [d, k] of Object.entries(b.byDept)) { near(drillTotal(leaves('costs', { dept: d }), full), s(k.cogs) + s(k.opex) + s(k.noncash) + s(k.financing), d + ' costs'); near(drillTotal(leaves('overhead', { dept: d }), full), s(k.opex) + s(k.noncash), d + ' overhead'); }
+  for (const [c, v] of Object.entries(b.byRegion)) { near(drillTotal(leaves('costs', { region: c }), full), s(v.costs), c); near(drillTotal(leaves('margin', { region: c }), full), s(v.revenue) - s(v.costs), c + ' margin'); }
+  // one month, then level by level: the parts always add back to the whole
+  const all = leaves('spend'), month: [number, number] = [14, 14];
+  near(drillTotal(all, month), s(Object.values(b.byDept).map((k) => k.cogs[14] + k.opex[14] + k.noncash[14] + k.financing[14] + k.capex[14])), 'one month');
+  const walk = (list: typeof all, used: Record<string, string>) => {
+    const d = drillNext(list, ['dept', 'region', 'item', 'line'], used)[0]; if (!d) return;
+    const g = drillGroup(list, d, full); near(s(g.map((x) => x.total)), drillTotal(list, full), 'level ' + d);
+    if (list.length > 1 && g[0].count < list.length) walk(drillFilter(list, { [d]: g[0].id }), { ...used, [d]: g[0].id });
+  };
+  walk(all, {});
+});

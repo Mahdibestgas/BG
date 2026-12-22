@@ -33,6 +33,7 @@ model Tenant {
   budgetSubmissions BudgetSubmission[]
   budgetActuals  BudgetActual[]
   budgetComments BudgetComment[]
+  budgetTasks    BudgetTask[]
 
   @@map("tenants")
 }
@@ -213,6 +214,7 @@ model BudgetCycle {
   submissions BudgetSubmission[]
   actuals     BudgetActual[]
   comments    BudgetComment[]
+  tasks       BudgetTask[]
 
   @@index([tenantId])
   @@map("budget_cycles")
@@ -295,4 +297,33 @@ model BudgetComment {
   @@unique([cycleId, item, region])
   @@index([tenantId, cycleId])
   @@map("budget_comments")
+}
+
+/// Work handed to someone so a budget round gets finished: prepare a department budget, review it, or any other task.
+/// Assigned to a department (whoever heads it) and, when known, to one person. It follows the budget: submitting closes
+/// "prepare", approving or returning closes "review".
+model BudgetTask {
+  id         String    @id @default(uuid()) @db.Uuid
+  tenantId   String    @map("tenant_id") @db.Uuid
+  cycleId    String    @map("cycle_id") @db.Uuid
+  kind       String                            // prepare | review | task
+  department String?
+  assigneeId String?   @map("assignee_id") @db.Uuid
+  title      String    @default("")
+  note       String    @default("")
+  dueDate    String?   @map("due_date")        // YYYY-MM-DD
+  status     String    @default("open")        // open | doing | done | cancelled
+  outcome    String?                           // review: ok | changes
+  reply      String    @default("")
+  createdBy  String?   @map("created_by") @db.Uuid
+  createdAt  DateTime  @default(now()) @map("created_at")
+  doneBy     String?   @map("done_by") @db.Uuid
+  doneAt     DateTime? @map("done_at")
+  updatedAt  DateTime  @updatedAt @map("updated_at")
+
+  tenant Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  cycle  BudgetCycle @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, cycleId])
+  @@map("budget_tasks")
 }
