@@ -23,6 +23,7 @@ import { People } from './screens/People';
 import { Tasks } from './screens/Tasks';
 import { Companies } from './screens/Companies';
 import { PlanImport } from './screens/PlanImport';
+import { WorkbookScreen } from './screens/Workbook';
 import { Account } from './screens/Account';
 import { Join } from './screens/Join';
 
@@ -120,6 +121,7 @@ export function App() {
           <Route path="/budget/:cycle/:dept" element={<DeptBudget />} />
           <Route path="/people" element={<People />} />
           {state.me.role !== 'viewer' && <Route path="/tasks" element={<Tasks />} />}
+          {state.me.role !== 'viewer' && <Route path="/business-plan/:n?" element={<WorkbookScreen />} />}
           <Route path="/companies" element={<Companies />} />
           <Route path="/plans/import" element={<PlanImport />} />
           <Route path="/account" element={<Account />} />

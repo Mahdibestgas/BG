@@ -36,4 +36,5 @@ jobs:
           npx tsx prisma/harden.ts
           npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
       - run: npm test -w @cf13/budget
+      - run: npm test -w @cf13/workbook
       - run: npm test -w @cf13/api

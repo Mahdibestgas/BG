@@ -19,9 +19,10 @@ import { PlansController } from './plans.controller';
 import { RateLimitGuard } from './ratelimit';
 import { TasksController } from './tasks.controller';
 import { AuditController, TenantController } from './tenant.controller';
+import { WorkbooksController } from './workbooks.controller';
 
 @Module({
-  controllers: [PlatformController, AuthController, PlansController, TenantController, AuditController, ApiKeysController, DocsController, HealthController, Auth2Controller, MembersController, TasksController, BudgetController],
+  controllers: [PlatformController, AuthController, PlansController, TenantController, AuditController, ApiKeysController, DocsController, HealthController, Auth2Controller, MembersController, TasksController, WorkbooksController, BudgetController],
   providers: [Db, BackupMailer, { provide: APP_GUARD, useClass: RateLimitGuard }, { provide: APP_GUARD, useClass: AuthGuard }, { provide: APP_FILTER, useClass: ErrorFilter }]
 })
 class AppModule {}

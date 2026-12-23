@@ -1526,3 +1526,37 @@ a.btn, a.btn:hover { text-decoration: none; }
 .sf .sf-note { font-size: 13px; margin-top: 10px; }
 @media (max-width: 640px) { .sf li button { grid-template-columns: 1fr auto; } .sf .bar { grid-column: 1 / -1; grid-row: 2; } }
 @media print { .sf .sf-note { display: none; } }
+
+/* ---- business plan workbook: the sheet itself keeps Excel's own colours on white, day and night, because they carry meaning */
+.wbk .head .actions { margin: 0; flex-wrap: wrap; }
+.wb-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 14px 0 12px; }
+.wb-bar > button, .wb-bar select, .wb-find input { font: inherit; font-size: 13px; height: 36px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); color: var(--ink); padding: 0 12px; max-width: 100%; }
+.wb-bar > button { cursor: pointer; } .wb-bar > button.on { background: var(--tint); border-color: var(--tint-line); font-weight: 600; }
+.wb-find { position: relative; flex: 1 1 220px; max-width: 380px; } .wb-find input { width: 100%; }
+.wb-hits { position: absolute; inset-inline: 0; top: 40px; z-index: 30; max-height: 360px; overflow: auto; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-md); box-shadow: var(--shadow-2, 0 12px 32px rgba(0, 0, 0, .16)); padding: 6px; }
+.wb-hits button { display: block; width: 100%; text-align: start; background: none; border: 0; border-radius: 8px; padding: 7px 9px; font: inherit; color: var(--ink); cursor: pointer; } .wb-hits button:hover, .wb-hits button:focus-visible { background: var(--hover); }
+.wb-hits b { display: block; font-size: 13px; font-weight: 500; } .wb-hits span, .wb-hits p { font-size: 12px; color: var(--ink2); margin: 0; } .wb-hits p { padding: 6px 9px; }
+.wb-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+.wb-cards button { display: flex; flex-direction: column; gap: 5px; text-align: start; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 15px 16px; cursor: pointer; transition: border-color .15s, background .15s; }
+.wb-cards button:hover { border-color: var(--tint-line); background: var(--tint); } .wb-cards b { font-size: 14.5px; } .wb-cards span { font-size: 12.5px; color: var(--ink2); line-height: 1.45; } .wb-cards small { margin-top: auto; padding-top: 6px; font-size: 12px; color: var(--ink2); }
+.wb-foot { max-width: 82ch; margin-top: 16px; }
+.wb-sheet { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg) var(--r-lg) 0 0; overflow: hidden; }
+.wb-det { display: flex; gap: 14px; align-items: flex-start; min-height: 74px; max-height: 150px; overflow: auto; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.wb-det .a { flex: none; min-width: 52px; text-align: center; font-size: 12.5px; font-weight: 600; background: var(--tint); border: 1px solid var(--tint-line); border-radius: 8px; padding: 4px 8px; font-variant-numeric: tabular-nums; }
+.wb-det .f { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; } .wb-det .l { font-size: 12.5px; color: var(--ink2); } .wb-det b { font-size: 15px; overflow-wrap: anywhere; } .wb-det .n { margin: 2px 0 0; font-size: 12.5px; color: var(--ink2); white-space: pre-wrap; }
+.wb-det code { font-size: 12.5px; line-height: 1.6; overflow-wrap: anywhere; color: var(--ink2); } .wb-det code button { font: inherit; color: var(--brand-ink); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.wb-bars { flex: none; display: flex; align-items: flex-end; gap: 3px; height: 44px; max-width: 40%; } .wb-bars button { border: 0; background: none; padding: 0; height: 44px; display: flex; align-items: flex-end; cursor: pointer; } .wb-bars i { display: block; width: 11px; border-radius: 3px 3px 0 0; background: color-mix(in oklab, var(--brand) 40%, var(--surface)); } .wb-bars .neg i { background: color-mix(in oklab, var(--pay) 45%, var(--surface)); } .wb-bars .on i { background: var(--brand-ink); } .wb-bars .neg.on i { background: var(--pay); }
+.wb-tools { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; padding: 7px 16px; font-size: 12.5px; color: var(--ink2); border-bottom: 1px solid var(--line); } .wb-tools label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+.wb-zoom { margin-inline-start: auto; display: inline-flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; } .wb-zoom button { width: 28px; height: 28px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; cursor: pointer; }
+.wb-grid { position: relative; height: max(420px, calc(100dvh - 330px)); overflow: auto; background: #fff; color: #000; overscroll-behavior: contain; outline-offset: -2px; }
+.wb-canvas { position: relative; } .wb-corner, .wb-top, .wb-left { position: sticky; } .wb-corner { top: 0; left: 0; width: 0; height: 0; z-index: 6; } .wb-top { top: 0; height: 0; z-index: 5; } .wb-left { left: 0; width: 0; z-index: 4; } .wb-body { position: absolute; inset: 0; z-index: 1; }
+.wb-canvas .bg { position: relative; background: #fff; overflow: hidden; } .wb-corner .bg { box-shadow: 1px 1px 0 #C9CDC8; } .wb-top .bg { box-shadow: 0 1px 0 #C9CDC8; } .wb-left .bg { box-shadow: 1px 0 0 #C9CDC8; }
+.wb-c { position: absolute; box-sizing: border-box; } .wb-c .t { position: absolute; top: 0; bottom: 0; inset-inline-start: 0; display: flex; padding: 0 3px 1px; box-sizing: border-box; line-height: 1.22; z-index: 1; } .wb-c.clip .t { overflow: hidden; }
+.wb-grid.lines .wb-c:not([style*="background"]) { box-shadow: 0 0 0 .5px #E1E4E0; } .wb-c.note::after { content: ''; position: absolute; top: 0; right: 0; border: 4px solid transparent; border-top-color: #C00000; border-right-color: #C00000; }
+.wb-h { position: absolute; box-sizing: border-box; display: grid; place-items: center; font-size: 11px; color: #5A635D; background: #F1F3F0; border-right: 1px solid #DCE0DB; border-bottom: 1px solid #DCE0DB; overflow: hidden; } .wb-h.on { background: #D9E5DB; color: #1F2720; font-weight: 600; }
+.wb-sel { position: absolute; box-sizing: border-box; border: 2px solid #2F6B3A; pointer-events: none; z-index: 3; } .wb-pic { position: absolute; z-index: 2; max-width: none; }
+.wb-tabs { display: flex; gap: 2px; overflow-x: auto; background: var(--sunken); border: 1px solid var(--line); border-top: 0; border-radius: 0 0 var(--r-lg) var(--r-lg); padding: 5px 8px; scrollbar-width: thin; position: relative; }
+.wb-tabs button { flex: none; font: inherit; font-size: 12.5px; color: var(--ink2); background: none; border: 0; border-radius: 8px; padding: 7px 12px; cursor: pointer; } .wb-tabs button:hover { background: var(--hover); } .wb-tabs .on { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--brand-ink); }
+@media (max-width: 700px) { .wb-grid { height: 62dvh; } .wb-bars { display: none; } .wb-tools > span:first-child { display: none; } }
+.wb-full { font: inherit; font-size: 12.5px; height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); cursor: pointer; }
+.wb-sheet:fullscreen { display: flex; flex-direction: column; border-radius: 0; } .wb-sheet:fullscreen .wb-grid { flex: 1; height: auto; }

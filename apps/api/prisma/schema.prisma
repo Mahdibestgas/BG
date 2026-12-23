@@ -34,6 +34,7 @@ model Tenant {
   budgetActuals  BudgetActual[]
   budgetComments BudgetComment[]
   budgetTasks    BudgetTask[]
+  workbooks Workbook[]
 
   @@map("tenants")
 }
@@ -326,4 +327,24 @@ model BudgetTask {
 
   @@index([tenantId, cycleId])
   @@map("budget_tasks")
+}
+
+/// The company's business plan workbook, kept as the exact bytes that were uploaded so it goes out unchanged.
+/// Each upload is a new version; the newest is the one shown.
+model Workbook {
+  id         String   @id @default(uuid()) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  name       String
+  version    Int
+  sha256     String
+  size       Int
+  sheets     Int
+  data       Bytes
+  uploadedBy String?  @map("uploaded_by") @db.Uuid
+  uploadedAt DateTime @default(now()) @map("uploaded_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, version])
+  @@map("workbooks")
 }

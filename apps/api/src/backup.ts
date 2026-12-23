@@ -36,6 +36,8 @@ export async function buildBackup(db: Db, accountId: string) {
         budgetActuals: await tx.budgetActual.findMany(),
         budgetComments: await tx.budgetComment.findMany(),
         budgetTasks: await tx.budgetTask.findMany(),
+        // the newest business plan workbook, whole; older versions stay in the database only
+        workbook: await tx.workbook.findFirst({ orderBy: { version: 'desc' } }).then((w) => w && { ...w, data: { base64: Buffer.from(w.data).toString('base64') } }),
         members: members.map((m) => ({ role: m.role, department: m.department, since: m.createdAt, name: m.account.name, email: m.account.email, language: m.account.language })),
         audit: await tx.auditEntry.findMany({ orderBy: { at: 'desc' }, take: 5000 })
       };
