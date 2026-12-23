@@ -7,16 +7,16 @@ export interface CellStyle {
   top: string | null; bottom: string | null; left: string | null; right: string | null;
 }
 /** `v` is the value Excel last calculated; `f` the formula behind it, without the equals sign. */
-export interface Cell { r: number; c: number; v: string | number | boolean | null; s: number; f?: string; err?: boolean; runs?: Run[] }
+export interface Cell { r: number; c: number; v: string | number | boolean | null; s: number; f?: string; err?: boolean; runs?: Run[]; arr?: boolean }
 /** A piece of a text that carries its own look inside one cell. */
 export interface Run { t: string; font: CellStyle['font'] | null }
 export interface Picture { r: number; c: number; dx: number; dy: number; w: number; h: number; type: string; data: Uint8Array }
-export interface SheetInfo { name: string; index: number; hidden: boolean; tab: string | null }
+export interface SheetInfo { name: string; index: number; hidden: boolean; tab: string | null; path: string }
 export interface SheetData {
   name: string; cells: Map<number, Map<number, Cell>>; rows: number; cols: number; formulas: number; filled: number;
   width: (c: number) => number; height: (r: number) => number; colHidden: (c: number) => boolean; rowHidden: (r: number) => boolean;
   merges: Array<{ r1: number; c1: number; r2: number; c2: number }>; freeze: { rows: number; cols: number };
-  pictures: Picture[]; notes: Map<string, string>; rtl: boolean; gridLines: boolean;
+  pictures: Picture[]; notes: Map<string, string>; lists: Array<{ boxes: ReturnType<typeof box>[]; from: string }>; rtl: boolean; gridLines: boolean;
 }
 export interface Workbook {
   sheets: SheetInfo[]; sheet: (i: number) => SheetData; style: (s: number) => CellStyle;
@@ -130,7 +130,7 @@ export function openWorkbook(data: Uint8Array): Workbook {
             const fa = attrs(fm[1] || ''), f = text(fm[2] || '');
             if (fa.t === 'shared' && f) shared.set(fa.si, { f, r, c });
             const base = fa.t === 'shared' && !f ? shared.get(fa.si) : null;
-            cell.f = (base ? shift(base.f, r - base.r, c - base.c) : f).replace(/_xlfn\.(_xlws\.)?/g, ''); formulas++;
+            cell.f = (base ? shift(base.f, r - base.r, c - base.c) : f).replace(/_xlfn\.(_xlws\.)?/g, ''); if (fa.t === 'array') cell.arr = true; formulas++;
           }
         }
         if (cell.v !== null && cell.v !== '') { filled++; if (r >= rows) rows = r + 1; if (c >= cols) cols = c + 1; }
@@ -145,6 +145,8 @@ export function openWorkbook(data: Uint8Array): Workbook {
     for (const m of merges) if (cells.get(m.r1)?.get(m.c1)?.v != null) { rows = Math.max(rows, m.r2 + 1); if (m.c2 < cols + 30) cols = Math.max(cols, m.c2 + 1); }
     const list: Rule[] = [];
     for (const cf of els(tail, 'conditionalFormatting')) for (const r of els(cf.x, 'cfRule')) list.push({ boxes: (cf.a.sqref || '').split(' ').map(box), type: r.a.type, op: r.a.operator || '', text: r.a.text || '', formula: text(one(r.x, 'formula')?.x || ''), priority: Number(r.a.priority || 0), dxf: Number(r.a.dxfId ?? -1) });
+
+    const lists = [...els(tail, 'dataValidation')].filter((d) => d.a.type === 'list').map((d) => ({ boxes: (d.a.sqref || '').split(' ').map(box), from: text(one(d.x, 'formula1')?.x || '') }));
 
     // ---- pictures and notes
     const sr = rels(info.path), pictures: Picture[] = [], notes = new Map<string, string>();
@@ -169,7 +171,7 @@ export function openWorkbook(data: Uint8Array): Workbook {
       }
     }
     const out: SheetData = {
-      name: info.name, cells, rows, cols, formulas, filled, merges, pictures, notes, width: px, height: ph,
+      name: info.name, cells, rows, cols, formulas, filled, merges, pictures, notes, lists, width: px, height: ph,
       colHidden: (c) => px(c) === 0, rowHidden: (r) => ph(r) === 0,
       freeze: pa.state === 'frozen' || pa.state === 'frozenSplit' ? { rows: Number(pa.ySplit || 0), cols: Number(pa.xSplit || 0) } : { rows: 0, cols: 0 },
       rtl: view?.a.rightToLeft === '1', gridLines: view?.a.showGridLines !== '0'
@@ -201,7 +203,7 @@ export function openWorkbook(data: Uint8Array): Workbook {
     return false;
   }
   return {
-    sheets: sheets.map((s) => ({ name: s.name, index: s.index, hidden: s.hidden, tab: null })), sheet: read, style,
+    sheets: sheets.map((s, index) => ({ name: s.name, index, hidden: s.hidden, tab: null, path: s.path })), sheet: read, style,
     show(sh, cell) {
       const out: Shown & { fill?: string; bold?: boolean } = cell.err ? { text: String(cell.v) } : formatValue(cell.v, style(cell.s).code, date1904);
       for (const r of rules.get(sh) || []) {

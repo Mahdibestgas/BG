@@ -330,7 +330,7 @@ model BudgetTask {
 }
 
 /// The company's business plan workbook, kept as the exact bytes that were uploaded so it goes out unchanged.
-/// Each upload is a new version; the newest is the one shown.
+/// Each upload, and each change saved in the app (with a note of what changed), is a new version; the newest is the one shown.
 model Workbook {
   id         String   @id @default(uuid()) @db.Uuid
   tenantId   String   @map("tenant_id") @db.Uuid
@@ -339,6 +339,7 @@ model Workbook {
   sha256     String
   size       Int
   sheets     Int
+  note       String?
   data       Bytes
   uploadedBy String?  @map("uploaded_by") @db.Uuid
   uploadedAt DateTime @default(now()) @map("uploaded_at")

@@ -48,9 +48,17 @@ test('the file comes back byte for byte, under its own name, and a new upload is
   const log = (await O.call('GET', '/api/audit')).body, text = JSON.stringify(log); assert.ok(text.includes('workbook_uploaded') && text.includes('workbook_exported'));
 });
 
-test('only the newest ten versions are kept', async () => {
+test('a change made in the app is one more version with its note, and never lands on top of someone else\'s', async () => {
+  const url = (after: number, note: string) => `/api/workbooks?name=${encodeURIComponent('Plan – خطة.xlsx')}&after=${after}&note=${encodeURIComponent(note)}`;
+  let r = await FIN.call('POST', url(1, 'Tariff: B'), xlsx(), 'application/octet-stream'); assert.equal(r.status, 409); assert.equal(r.body.error, 'newer_version');
+  r = await FIN.call('POST', url(2, 'Tariff: A → B'), xlsx(), 'application/octet-stream'); assert.equal(r.status, 201, JSON.stringify(r.body)); assert.equal(r.body.workbook.version, 3); assert.equal(r.body.workbook.note, 'Tariff: A → B');
+  assert.equal((await O.call('GET', '/api/workbooks')).body.workbooks[0].note, 'Tariff: A → B'); assert.ok(JSON.stringify((await O.call('GET', '/api/audit')).body).includes('workbook_edited'));
+  assert.equal((await FIN.call('POST', url(3, 'x'.repeat(601)), xlsx(), 'application/octet-stream')).status, 400);
+});
+
+test('the first version and the newest ten are kept', async () => {
   for (let i = 0; i < 9; i++) assert.equal((await O.send(xlsx())).status, 201);
-  const v = (await O.call('GET', '/api/workbooks')).body.workbooks.map((w: any) => w.version); assert.deepEqual(v, [11, 10, 9, 8, 7, 6, 5, 4, 3, 2]);
+  const v = (await O.call('GET', '/api/workbooks')).body.workbooks.map((w: any) => w.version); assert.deepEqual(v, [12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 1]);
 });
 
 test('what is not a plain .xlsx, or is too large, is refused', async () => {

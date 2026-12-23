@@ -6,7 +6,7 @@ import { Db } from './db';
 import { AppError, Context, isUuid, Roles, str, type Ctx } from './http';
 
 const MAX_BYTES = 8 * 1024 * 1024, KEEP = 10;
-const META = { id: true, name: true, version: true, sha256: true, size: true, sheets: true, uploadedBy: true, uploadedAt: true } as const;
+const META = { id: true, name: true, version: true, sha256: true, size: true, sheets: true, note: true, uploadedBy: true, uploadedAt: true } as const;
 
 /** The upload itself, read only after the guards have let the person in, and never more than the limit. */
 async function body(req: Request): Promise<Buffer> {
@@ -17,7 +17,8 @@ async function body(req: Request): Promise<Buffer> {
   return Buffer.concat(parts);
 }
 
-/** The business plan workbook. The server keeps the file and hands the same bytes back; reading it is the browser's work. */
+/** The business plan workbook. The server keeps the file and hands the same bytes back; reading and recalculating
+ * it is the browser's work, so a change made in the app arrives as one more version, with a note of what was changed. */
 @Controller('api/workbooks')
 export class WorkbooksController {
   constructor(@Inject(Db) private readonly db: Db) {}
@@ -33,18 +34,20 @@ export class WorkbooksController {
   }
 
   @Post() @Roles('owner', 'finance')
-  async upload(@Context() ctx: Ctx, @Query('name') rawName: unknown, @Req() req: Request) {
+  async upload(@Context() ctx: Ctx, @Query('name') rawName: unknown, @Query('note') rawNote: unknown, @Query('after') after: unknown, @Req() req: Request) {
     const name = str(rawName, 'name', 200).replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ');
     if (!/\.xlsx$/i.test(name)) throw new AppError('not_xlsx');
+    const note = rawNote === undefined || rawNote === '' ? null : str(rawNote, 'note', 600);
     const data = await body(req), found = inspect(data);
     if (!found.ok) throw new AppError(found.error!);
     const sha256 = createHash('sha256').update(data).digest('hex');
     return this.db.inTenant(ctx.tenantId, async (tx) => {
       const last = await tx.workbook.findFirst({ orderBy: { version: 'desc' }, select: META });
+      if (after !== undefined && String(last?.version || 0) !== after) throw new AppError('newer_version', 409);   // someone saved meanwhile
       if (last?.sha256 === sha256) throw new AppError('same_file', 409);
-      const w = await tx.workbook.create({ data: { tenantId: ctx.tenantId, name, version: (last?.version || 0) + 1, sha256, size: data.length, sheets: found.sheets, data, uploadedBy: ctx.accountId }, select: META });
-      await tx.workbook.deleteMany({ where: { version: { lte: w.version - KEEP } } });
-      await tx.auditEntry.create({ data: { tenantId: ctx.tenantId, actorId: ctx.accountId, action: 'workbook_uploaded', entity: 'workbook', entityId: w.id, changes: { name, version: w.version, size: w.size, sha256 } } });
+      const w = await tx.workbook.create({ data: { tenantId: ctx.tenantId, name, version: (last?.version || 0) + 1, sha256, size: data.length, sheets: found.sheets, note, data, uploadedBy: ctx.accountId }, select: META });
+      await tx.workbook.deleteMany({ where: { version: { lte: w.version - KEEP, gt: 1 } } });
+      await tx.auditEntry.create({ data: { tenantId: ctx.tenantId, actorId: ctx.accountId, action: note ? 'workbook_edited' : 'workbook_uploaded', entity: 'workbook', entityId: w.id, changes: { name, version: w.version, size: w.size, sha256, ...(note ? { note } : {}) } } });
       return { ok: true, workbook: w };
     });
   }
