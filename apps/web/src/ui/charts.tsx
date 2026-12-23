@@ -78,7 +78,7 @@ export function Bars({ f, onPick }: { f: Forecast; onPick?: (i: number) => void 
           <g key={i} opacity={tip === null || tip === i ? 1 : 0.45}>
             {bar(cx(i) - dir * (bw / 2 + 1) - bw / 2, f.l1.receipts[i], 'var(--rec)', 'r')}
             {bar(cx(i) + dir * (bw / 2 + 1) - bw / 2, f.l1.payments[i], 'var(--pay)', 'p')}
-            <text x={cx(i)} y={B + 17} textAnchor="middle" fontSize="11" fill="var(--ink2)">{w.label}</text>
+            {(i % Math.ceil(N / 18) === 0) && <text x={cx(i)} y={B + 17} textAnchor="middle" fontSize="11" fill="var(--ink2)">{w.label}</text>}
             <rect x={cx(i) - step / 2} y={T} width={step} height={B - T} fill="transparent" onMouseEnter={() => setTip(i)} onMouseLeave={() => setTip(null)} {...(onPick ? { onClick: () => onPick(i), onKeyDown: (e: { key: string }) => { if (e.key === 'Enter') onPick(i); }, tabIndex: 0, role: 'button', 'aria-label': w.label, style: { cursor: 'pointer' } } : {})} />
           </g>
         ))}

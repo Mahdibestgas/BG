@@ -1514,3 +1514,15 @@ dialog.dx::backdrop { background: rgba(18, 24, 19, .42); animation: dx-fade .2s 
 .bgt .an-kpi { container-type: inline-size; } .bgt .an-kpi .v { white-space: nowrap; font-size: clamp(15px, 11.5cqi, 24px); }
 html:has(dialog.dx[open]) { overflow: hidden; }
 a.btn, a.btn:hover { text-decoration: none; }
+
+/* the money the plan does not have */
+.sf { border-inline-start: 4px solid var(--crit); } .sf.plain { padding: 14px 0 0; border: 0; }
+.sf h2 { color: var(--crit); font-size: 20px; margin: 0 0 6px; } .sf p { margin: 0; color: var(--ink2); line-height: 1.6; max-width: 78ch; }
+.sf ul { list-style: none; margin: 16px 0 0; padding: 0; } .sf li + li { border-top: 1px solid var(--line); }
+.sf li button { width: 100%; display: grid; grid-template-columns: 170px minmax(80px, 1fr) 110px; align-items: center; gap: 4px 14px; padding: 10px 6px; font: inherit; color: var(--ink); text-align: start; background: none; border: 0; border-radius: 8px; cursor: pointer; }
+.sf li button:hover { background: var(--sunken); }
+.sf .bar { height: 8px; border-radius: 4px; background: var(--sunken); overflow: hidden; } .sf .bar i { display: block; height: 100%; border-radius: 4px; background: var(--crit); }
+.sf li b { text-align: end; color: var(--crit); } .sf .why { grid-column: 1 / -1; color: var(--ink2); font-size: 13px; }
+.sf .sf-note { font-size: 13px; margin-top: 10px; }
+@media (max-width: 640px) { .sf li button { grid-template-columns: 1fr auto; } .sf .bar { grid-column: 1 / -1; grid-row: 2; } }
+@media print { .sf .sf-note { display: none; } }

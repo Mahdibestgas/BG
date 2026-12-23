@@ -13,6 +13,7 @@ const NAMES: Record<string, [string, string]> = {
   R_CASH: ['Cash collections', 'التحصيل النقدي'], R_POS: ['POS receipts', 'مقبوضات نقاط البيع'], R_CUSTOMERS: ['Customers', 'العملاء'], R_TRANSFERS: ['Transfers in', 'تحويلات واردة'], R_OTHER: ['Other receipts', 'مقبوضات أخرى'],
   P_KHAZEEN: ['Gas purchases (Khazeen)', 'مشتريات الغاز (خزين)'], P_PAYROLL: ['Payroll', 'الرواتب'], P_RENT: ['Rent', 'الإيجارات'], P_SUPPLIERS: ['Suppliers', 'الموردون'], P_RESIDENTS: ['Residence fees', 'رسوم الإقامات'], P_STAFF: ['Staff', 'الموظفون'],
   P_UTILITIES: ['Utilities', 'المرافق'], P_GOV: ['Government', 'حكومية'], P_POS_FEES: ['POS fees', 'عمولات نقاط البيع'], P_BANK: ['Bank charges', 'رسوم بنكية'], P_VAT: ['VAT', 'ضريبة القيمة المضافة'], P_LOAN: ['Loans', 'القروض'], P_CAPEX: ['Capex', 'مصروفات رأسمالية'], P_DIESEL: ['Fuel', 'الوقود'], P_GOSI: ['GOSI', 'التأمينات'],
+  P_ACQUISITION: ['Acquisition payments', 'دفعات الاستحواذ'], P_RELATED: ['Related parties', 'أطراف ذات علاقة'], P_ZATCA: ['Zakat', 'الزكاة'],
 };
 
 export function VarianceScreen() {
@@ -20,8 +21,8 @@ export function VarianceScreen() {
   const { lang } = useI18n();
   const T = (en: string, ar: string) => (lang === 'ar' ? ar : en);
   const drill = useDrill();
-  const [v, setV] = useState<Variance | null | undefined>(undefined);
-  useEffect(() => { if (s.plan?.id) api<{ model: { variance?: Variance | null } }>('GET', `/api/plans/${s.plan.id}`).then((r) => setV(r.model?.variance || null)).catch(() => setV(null)); }, [s.plan?.id, s.plan?.version]);
+  const [v, setV] = useState<Variance | null | undefined>(undefined), [from, setFrom] = useState('');
+  useEffect(() => { if (s.plan?.id) api<{ model: { variance?: Variance | null; meta?: { startDate?: string } } }>('GET', `/api/plans/${s.plan.id}`).then((r) => { setV(r.model?.variance || null); setFrom(r.model?.meta?.startDate || ''); }).catch(() => setV(null)); }, [s.plan?.id, s.plan?.version]);
   if (v === undefined) return <Loading />;
   if (!v) return <div className="vr"><div className="head"><div><h1>{T('Forecast vs actual', 'المتوقع مقابل الفعلي')}</h1></div></div><p className="empty">{T('No actual days yet inside the plan: the bank sheet has not reached the plan start.', 'لا توجد أيام فعلية داخل الخطة بعد.')}</p></div>;
 
@@ -64,7 +65,7 @@ export function VarianceScreen() {
   return (
     <div className="vr">
       <div className="head"><div><h1>{T('Forecast vs actual', 'المتوقع مقابل الفعلي')}</h1>
-      <p className="sub">{T(`${v.days} actual day(s): ${date(v.start, lang)} to ${date(v.through, lang)}. Amounts in SAR.`, `${v.days} يوم فعلي: من ${date(v.start, lang)} إلى ${date(v.through, lang)}. المبالغ بالريال.`)}</p></div></div>
+      <p className="sub">{T(`${v.days} actual day(s): ${date(v.start, lang)} to ${date(v.through, lang)}. Amounts in SAR.`, `${v.days} يوم فعلي: من ${date(v.start, lang)} إلى ${date(v.through, lang)}. المبالغ بالريال.`)}{from > v.through ? T(' This is how the previous plan did, up to the day the current one opens.', ' هذا أداء الخطة السابقة حتى يوم بدء الخطة الحالية.') : ''}</p></div></div>
       <div className="an-kpis" style={{ marginTop: 0 }}>
         {kpis.map(([l, x], i) => <div key={l} className={'an-kpi an-in t-' + (i === 3 ? (x >= 0 ? 'rec' : 'pay') : 'brand')} style={{ animationDelay: i * 55 + 'ms' }}><span className="l">{l}</span><span className="v num"><Num on={i ? () => see(l, i === 1 ? 'forecast' : i === 2 ? 'actual' : 'gap', x, true) : undefined}>{acc(x)}</Num></span></div>)}
       </div>
