@@ -15,7 +15,7 @@ const Icon = ({ k }: { k: string }) => <svg viewBox="0 0 20 20" aria-hidden="tru
 export function Shell({ children }: { children: ReactNode }) {
   const s = useSession();
   const { t, lang, setLang } = useI18n();
-  const where = useLocation().pathname;
+  const where = useLocation().pathname.replace(/^(\/business-plan)\/.*/, '$1');   // the sheets of one workbook are one page: moving between them must not open the file again
   const [scheme, setSch] = useState<Scheme>(currentScheme);
   useEffect(() => onSystemScheme(setSch), []);
   void scheme;
