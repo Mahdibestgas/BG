@@ -278,7 +278,7 @@ export function budgetWorkbook(o: ExportInput): Uint8Array {
   const tieOut: Array<[string, number, string, number, string]> = [];
   if (cmp && cmp.years.length) {
     const ys = YC.filter((y) => cmp.years.includes(y.y)), s = page(N.tg, T('Plan against budget', 'الخطة مقابل الميزانية'), o.targets!.source + (o.targets!.scenario ? ' · ' + o.targets!.scenario : ''), 2 + ys.length * 4, REC);
-    s.w(1, 46); s.w(2, 20); s.set(6, 1, T('Plan line', 'بند الخطة'), S.headL); s.set(6, 2, T('Type', 'النوع'), S.headL); s.set(5, 1, null, S.headL); s.set(5, 2, null, S.headL); s.ht(6, 22);
+    s.w(1, 46); s.w(2, 30); s.set(6, 1, T('Plan line', 'بند الخطة'), S.headL); s.set(6, 2, T('Type', 'النوع'), S.headL); s.set(5, 1, null, S.headL); s.set(5, 2, null, S.headL); s.ht(6, 22);
     ys.forEach((y, k) => { const c = 3 + k * 4; s.merge(5, c, 5, c + 3, { ...S.head, fill: deep }); s.set(5, c, y.y, { ...S.head, fill: deep }); [T('Plan', 'الخطة'), T('Budget', 'الميزانية'), T('Difference', 'الفرق'), '%'].forEach((x, j) => { s.set(6, c + j, x, S.head); s.w(c + j, j === 3 ? 9 : 16); }); });
     const KN: Record<string, string> = { revenue: P('revenue'), cogs: P('cogs'), opex: P('opex'), zakat: T('Zakat', 'الزكاة'), noncash: P('below'), capex: P('capex'), financing: P('financing') };
     const put = (r: number, c: number, plan: number, bud: number, fp: string | undefined, fb: string, earns: boolean, st: Style) => {
@@ -335,7 +335,7 @@ export function budgetWorkbook(o: ExportInput): Uint8Array {
   if (brKeys.length) {
     const hasHr = !!deptIds.includes('hr'), hasRent = rows.some((r) => r.item === 'op_rent'), hasPt = rows.some((r) => r.point), s = page(N.bpl, T('Branch P&L', 'أرباح وخسائر الفروع'), base + ' · ' + T('Head office costs, heavy trucks and the balancing line are not shared out to branches.', 'تكاليف المركز الرئيسي والشاحنات وسطر الموازنة غير موزعة على الفروع.'), 18, GOOD);
     const H = [T('Branch', 'الفرع'), T('Area', 'المنطقة'), T('Store sales', 'مبيعات المتجر'), T('Car sales', 'مبيعات السيارات'), T('Other sales', 'مبيعات أخرى'), P('revenue'), P('cogs'), T('Gross profit', 'مجمل الربح'), T('People', 'الموظفون'), T('Rent', 'الإيجار'), T('Other running costs', 'مصاريف تشغيل أخرى'), T('Branch profit', 'ربح الفرع'), T('Margin', 'الهامش'), P('capex'), T('Profit after capex', 'الربح بعد الرأسمالية'), T('Cars', 'السيارات'), T('Staff', 'الموظفون (عدد)'), T('Car sales per car', 'مبيعات السيارة الواحدة')];
-    H.forEach((_, i) => s.w(1 + i, i === 0 ? 46 : i === 1 ? 20 : i === 12 ? 9 : i === 15 || i === 16 ? 10 : 14.5));
+    H.forEach((_, i) => s.w(1 + i, i === 0 ? 56 : i === 1 ? 20 : i === 12 ? 9 : i === 15 || i === 16 ? 10 : 14.5));
     let r0 = 5;
     YC.forEach((y) => {
       s.merge(r0, 1, r0, 6, S.sec); s.set(r0, 1, nY ? y.y : T('Whole period', 'الفترة كاملة'), S.sec); const h = r0 + 1; H.forEach((x, i) => s.set(h, 1 + i, x, i < 2 ? S.headL : { ...S.head, fill: [5, 7, 11].includes(i) ? deep : brand })); s.ht(h, 34);

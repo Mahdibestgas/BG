@@ -157,7 +157,7 @@ function Chart({ org, owner, onSaved }: { org: Org; owner: boolean; onSaved: () 
       <div className="guide-head"><h2>{T('Who runs the company', 'من يدير الشركة')}</h2>
         {owner && <div className="actions" style={{ margin: 0 }}>{edit ? <><button type="button" className="btn" disabled={busy} onClick={save}>{T('Save the structure', 'حفظ الهيكل')}</button><button type="button" className="link" onClick={() => { setEdit(null); setMsg(''); }}>{T('Cancel', 'إلغاء')}</button></> : <button type="button" className="btn ghost" onClick={() => setEdit(org.nodes)}>{T('Correct it', 'تصحيح الهيكل')}</button>}</div>}</div>
       <p className="sub st-key"><i className="k-store" />{T('On our sponsorship', 'على كفالتنا')}<i className="k-cars" />{T('Outsourced', 'عمالة خارجية')}</p>
-      <p className="sub">{T('Built from the November payroll. Reporting lines were worked out from job titles, so please confirm or correct them.', 'مبني على مسير رواتب نوفمبر. استُنتجت التبعية من المسميات الوظيفية، فيرجى تأكيدها أو تصحيحها.')}</p>
+      <p className="sub">{lang === 'en' && org.note ? org.note : T('Reporting lines may be a draft. Please confirm or correct them.', 'قد تكون خطوط التبعية مسودة. يرجى تأكيدها أو تصحيحها.')}</p>
       <div className="st-line st-cols sub" aria-hidden="true"><span /><span /><span className="st-c">{T('People', 'العدد')}</span><span className="st-c">{T('With team', 'مع الفريق')}</span></div>
       {msg && <p className="msg err">{msg}</p>}
       <ul className="st-org">{branch('', 0)}</ul>

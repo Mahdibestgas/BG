@@ -39,6 +39,8 @@ const EN = {
   e_invalid_email: 'Enter a valid email address.', e_network: 'The server did not answer. Check the connection.',
   e_schedule_not_100: 'A payment schedule must add up to 100%.', e_negative_not_allowed: 'This amount cannot be negative.',
   e_invalid_number: 'One of the amounts is not a number.', e_invalid_date: 'That date does not exist.', e_bank_accounts_required: 'Add at least one bank account.',
+  a_budget_first_loaded: 'Budget file loaded', a_budget_structure_saved: 'Company structure changed', a_budget_saved: 'Department budget saved', a_budget_targets_saved: 'Budget targets saved', a_budget_settings_saved: 'Cities, branches or HR rates changed',
+  e_unknown_point: 'A sales point must be the store or the cars.', e_unknown_department: 'The file names a department that is not in this company.', e_unknown_item: 'A line uses an item that is not in the list.',
   e_required: 'Fill in every required field.', e_stale_plan: 'Someone saved this plan after you opened it. Reload, then make your change again.',
   e_plan_locked: 'This plan is locked.', e_forbidden: 'Your role cannot do this.', e_logo_type: 'Use a PNG, JPEG or WebP image.', e_logo_size: 'The logo must be 512 KB or smaller.',
   e_theme_contrast: 'Those colours would be hard to read. Try another logo.', e_generic: 'Something went wrong: {c}'
@@ -83,6 +85,8 @@ const AR: Record<Key, string> = {
   e_invalid_email: 'أدخل بريدًا إلكترونيًا صحيحًا.', e_network: 'لم يستجب الخادم. تحقق من الاتصال.',
   e_schedule_not_100: 'يجب أن يكون مجموع جدول السداد ١٠٠٪.', e_negative_not_allowed: 'لا يمكن أن يكون هذا المبلغ سالبًا.',
   e_invalid_number: 'أحد المبالغ ليس رقمًا.', e_invalid_date: 'هذا التاريخ غير موجود.', e_bank_accounts_required: 'أضف حسابًا بنكيًا واحدًا على الأقل.',
+  a_budget_first_loaded: 'تم تحميل ملف الميزانية', a_budget_structure_saved: 'تم تغيير هيكل الشركة', a_budget_saved: 'تم حفظ ميزانية إدارة', a_budget_targets_saved: 'تم حفظ مستهدفات الميزانية', a_budget_settings_saved: 'تم تغيير المدن أو الفروع أو نسب الموارد البشرية',
+  e_unknown_point: 'يجب أن تكون نقطة البيع المتجر أو السيارات.', e_unknown_department: 'يحتوي الملف على إدارة غير موجودة في هذه الشركة.', e_unknown_item: 'يستخدم أحد السطور بندًا غير موجود في القائمة.',
   e_required: 'أكمل جميع الحقول المطلوبة.', e_stale_plan: 'حفظ شخص آخر الخطة بعد فتحك لها. أعد التحميل ثم أدخل تغييرك مرة أخرى.',
   e_plan_locked: 'هذه الخطة مقفلة.', e_forbidden: 'صلاحيتك لا تسمح بذلك.', e_logo_type: 'استخدم صورة PNG أو JPEG أو WebP.', e_logo_size: 'يجب ألا يتجاوز الشعار ٥١٢ كيلوبايت.',
   e_theme_contrast: 'هذه الألوان صعبة القراءة. جرّب شعارًا آخر.', e_generic: 'حدث خطأ: {c}'

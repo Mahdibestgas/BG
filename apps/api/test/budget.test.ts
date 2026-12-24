@@ -485,3 +485,23 @@ test('a first budget: preview saves nothing, loading fills drafts only, entered 
   for (const bad of [null, {}, { ...file, startMonth: '2026-01' }, { ...file, departments: { nope: {} } }, { ...file, regions: 'x' }, { ...file, structure: null }]) assert.equal((await O.call('POST', url, { file: bad })).status, 400, JSON.stringify(bad)?.slice(0, 60));
   const x = await fetch(`${base}/api/budget/cycles/${id}/export.xlsx?lang=ar`, { headers: { cookie: O.cookie } }); assert.equal(x.status, 200); assert.ok((await x.arrayBuffer()).byteLength > 20000);
 });
+
+test('a full-size first budget loads: three years, forty branches, 700 lines and 250 employees', async () => {
+  const id = (await O.call('POST', '/api/budget/cycles', { name: 'Full size round', startMonth: '2031-01', months: 36 })).body.id, m36 = (x: number) => Array.from({ length: 36 }, (_, i) => x + i / 100);
+  const branches = Array.from({ length: 40 }, (_, i) => ({ id: 'fs' + i, name: { en: 'Site ' + i, ar: 'موقع ' + i }, area: { en: 'Area ' + (i % 6), ar: 'منطقة ' + (i % 6) }, ops: { stores: 1, cars: i % 9, own: 3, outsourced: 2 } }));
+  const lines = (n: number, item: string) => Array.from({ length: n }, (_, i) => ({ id: 'l' + i, item, region: 'riyadh', branch: 'fs' + (i % 40), desc: 'A line from the plan, row ' + i, amounts: m36(1000 + i) }));
+  const file = { kind: 'khitta-budget', source: 'Full size', startMonth: '2031-01', months: 36, regions: [{ id: 'riyadh', name: { en: 'Riyadh', ar: 'الرياض' }, branches }],
+    targets: { source: 'Full size', years: ['2031', '2032', '2033'], lines: [{ id: 'rent', name: { en: 'Rent', ar: 'إيجار' }, kind: 'opex', items: ['op_rent'], amounts: [1, 1, 1] }] }, structure: { source: 'x', nodes: [{ id: 'ceo', parent: '', title: { en: 'CEO', ar: 'الرئيس' }, own: 1, outsourced: 0 }] },
+    departments: { sales: { lines: lines(200, 'sa_branch_cash') }, operations: { lines: lines(400, 'op_rent') }, procurement: { lines: lines(100, 'pr_gas') },
+      hr: { positions: Array.from({ length: 255 }, (_, i) => ({ id: 'E' + i, title: 'Driver E' + i, forDept: 'operations', region: 'riyadh', branch: 'fs' + (i % 40), saudi: i % 5 === 0, headcount: 1, basic: 2000, housing: 500, transport: 500, other: 0, from: 0, to: 35, eosbFullMonth: false, outsourced: i % 3 === 0 })) } } };
+  const url = `/api/budget/cycles/${id}/first-budget`, look = await O.call('POST', url, { file, preview: true });
+  assert.equal(look.status, 201, JSON.stringify(look.body).slice(0, 300));
+  const load = await O.call('POST', url, { file }); assert.equal(load.status, 201, JSON.stringify(load.body).slice(0, 300)); assert.ok(load.body.plan.every((x: any) => x.action === 'fill'));
+  // what was loaded can be opened, changed and saved again by hand
+  for (const d of ['hr', 'operations']) {
+    const s = (await O.call('GET', `/api/budget/cycles/${id}/departments/${d}`)).body.submission; assert.equal(d === 'hr' ? s.body.positions.length : s.body.lines.length, d === 'hr' ? 255 : 400);
+    const again = await O.call('PUT', `/api/budget/cycles/${id}/departments/${d}`, { version: s.version, body: { ...s.body, lines: s.body.lines.filter((l: any) => !l.posId) } }); assert.equal(again.status, 200, JSON.stringify(again.body).slice(0, 300));
+  }
+  const ex = await O.call('GET', `/api/budget/cycles/${id}/explore?scope=latest`); assert.equal(ex.status, 200); assert.ok(ex.body.rows.length > 1200);
+  const x = await fetch(`${base}/api/budget/cycles/${id}/export.xlsx?lang=en`, { headers: { cookie: O.cookie } }); assert.equal(x.status, 200); assert.ok((await x.arrayBuffer()).byteLength > 500000);
+});
