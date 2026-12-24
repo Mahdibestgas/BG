@@ -16,6 +16,7 @@ const VIEWS: Array<{ id: string; dims: Dim[]; en: string; ar: string }> = [
   { id: 'dept', dims: ['dept', 'group', 'item'], en: 'Department', ar: 'الإدارة' },
   { id: 'deptcity', dims: ['dept', 'region', 'branch', 'item'], en: 'Department, then city', ar: 'الإدارة ثم المدينة' },
   { id: 'item', dims: ['item', 'region', 'branch'], en: 'Item, then city', ar: 'البند ثم المدينة' },
+  { id: 'point', dims: ['point', 'region', 'branch', 'item'], en: 'Store or cars', ar: 'المتجر أو السيارات' },
   { id: 'pl', dims: ['pl', 'dept', 'item'], en: 'Type of money', ar: 'نوع المبلغ' }
 ];
 
@@ -62,6 +63,7 @@ export function BudgetExplore() {
       case 'dept': return txt(meta.pack.allDepartments.find((y) => y.id === x.id)?.name) || x.id;
       case 'region': return cityName(x.id);
       case 'branch': return x.id === '-' ? T('No branch given', 'بدون فرع') : txt(meta.regions.flatMap((r) => r.branches || []).find((b) => b.id === x.id)?.name) || x.id;
+      case 'point': return x.id === 'store' ? T('Store', 'المتجر') : x.id === 'cars' ? T('Cars', 'السيارات') : T('Not split', 'غير موزع');
       case 'item': return txt(x.row.name);
       case 'group': return txt(x.row.group);
       case 'pl': return txt(PL_NAMES[x.id as PlLine]);
@@ -139,7 +141,7 @@ export function BudgetExplore() {
           </div>
           <section className="card" style={{ marginTop: 20 }}>
             <div className="bx-bar">
-              <select className="pill" value={view} onChange={(x) => { setView(x.target.value); setOpen(new Set()); }} aria-label={T('Rows', 'الصفوف')}>{VIEWS.map((v) => <option key={v.id} value={v.id}>{T(v.en, v.ar)}</option>)}</select>
+              <select className="pill" value={view} onChange={(x) => { setView(x.target.value); if (x.target.value === 'point') setMeasure('revenue'); setOpen(new Set()); }} aria-label={T('Rows', 'الصفوف')}>{VIEWS.map((v) => <option key={v.id} value={v.id}>{T(v.en, v.ar)}</option>)}</select>
               <div className="seg" role="group" aria-label={T('Columns', 'الأعمدة')}>{([['week', T('Week', 'أسبوع')], ['month', T('Month', 'شهر')], ['quarter', T('Quarter', 'ربع')], ['year', T('Total', 'الإجمالي')]] as Array<[Span, string]>).map(([k, l]) => <button key={k} type="button" aria-pressed={span === k} onClick={() => setSpan(k)}>{l}</button>)}</div>
               <select className="pill" value={measure} onChange={(x) => setMeasure(x.target.value as Measure)} aria-label={T('Figure', 'الرقم')}><option value="spend">{T('Spending', 'الإنفاق')}</option><option value="net">{T('Revenue less spending', 'الإيرادات ناقص الإنفاق')}</option>{PL_LINES.map((p) => <option key={p} value={p}>{txt(PL_NAMES[p])}</option>)}</select>
               <span className="bx-lv">{T('Open to level', 'افتح حتى مستوى')} {dims.map((_, i) => <button key={i} type="button" className="link" onClick={() => openTo(i)}>{i + 1}</button>)}</span>

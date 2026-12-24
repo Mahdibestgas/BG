@@ -206,3 +206,49 @@ test('drill-down: every figure of the company budget opens to lines that add up 
   };
   walk(all, {});
 });
+
+// ---- a small made-up company: two cities, three branches, a CEO and two employees
+const firstFile = () => {
+  const m = (x: number) => new Array(36).fill(x);
+  return {
+    kind: 'khitta-budget', source: 'Test plan', startMonth: '2027-01', months: 36,
+    targets: { source: 'Test plan', scenario: '', note: '', years: ['2027', '2028', '2029'], lines: [
+      { id: 'sales', name: { en: 'Sales', ar: 'المبيعات' }, kind: 'revenue', items: ['sa_branch_cash', 'sa_vending'], amounts: [3600, 3600, 3600] }, { id: 'people', name: { en: 'People', ar: 'الموظفون' }, kind: 'opex', items: ['hr_outsourced'], amounts: [1200, 1200, 1200] }] },
+    regions: [{ id: 'riyadh', name: { en: 'Riyadh', ar: 'الرياض' }, branches: [{ id: 'north', name: { en: 'North', ar: 'الشمال' }, area: { en: 'North Riyadh', ar: 'شمال الرياض' }, ops: { stores: 1, cars: 3, own: 2, outsourced: 1, secret: 9 } }, { id: 'next', name: { en: 'Next', ar: 'القادم' }, planned: true }] },
+      { id: 'hail', name: { en: 'Hail', ar: 'حائل' }, branches: [{ id: 'hail1', name: { en: 'Hail', ar: 'حائل' } }] }],
+    structure: { source: 'payroll', note: '', nodes: [{ id: 'ceo', parent: '', title: { en: 'CEO', ar: 'الرئيس' }, own: 1, outsourced: 0 }, { id: 'ops', parent: 'ceo', title: { en: 'Operations', ar: 'التشغيل' }, own: 1, outsourced: 1 }] },
+    departments: {
+      sales: { lines: [{ id: 's1', item: 'sa_branch_cash', region: 'riyadh', branch: 'north', point: 'store', desc: 'Store', amounts: m(100) }, { id: 's2', item: 'sa_branch_cash', region: 'riyadh', branch: 'north', point: 'cars', desc: 'Cars', amounts: m(150) }, { id: 's3', item: 'sa_vending', region: 'hail', branch: 'hail1', desc: '', amounts: m(50) }] },
+      hr: { positions: [
+        { id: 'E001', title: 'Driver E001', forDept: 'operations', region: 'riyadh', branch: 'north', saudi: false, headcount: 1, basic: 100, housing: 0, transport: 0, other: 0, from: 0, to: 35, eosbFullMonth: false, outsourced: true },
+        { id: 'E002', title: 'Driver E002', forDept: 'operations', region: 'riyadh', branch: 'north', saudi: false, headcount: 1, basic: 2000, housing: 500, transport: 500, other: 0, from: 14, to: 35, eosbFullMonth: false, paysOwnFees: true }] }
+    }
+  };
+};
+test('outsourced staff cost their service only; staff who pay their own fees carry no levy or iqama', async () => {
+  const { positionLines, DEFAULT_PARAMS } = await import('../src/index');
+  const p: any = { ...firstFile().departments.hr.positions[1], from: 0, to: 11 }, items = (x: any) => positionLines(x, 12, DEFAULT_PARAMS).map((l) => l.item);
+  assert.deepEqual(items({ ...p, paysOwnFees: undefined }), ['hr_salaries', 'hr_gosi', 'hr_eosb', 'hr_levy', 'hr_iqama']);
+  assert.deepEqual(items(p), ['hr_salaries', 'hr_gosi', 'hr_eosb']);
+  const out = positionLines({ ...p, outsourced: true }, 12, DEFAULT_PARAMS);
+  assert.deepEqual(out.map((l) => [l.item, l.amounts[0]]), [['hr_outsourced', 3000]]);
+});
+test('a first budget adds its branches to the company, keeps what is there, and fits the months of the round', async () => {
+  const { cleanFirstBudget, DEFAULT_PARAMS, compareTargets, consolidate, monthKeys, branchPl, exploreRows, areasOf, cleanStructure } = await import('../src/index');
+  const mine = [{ id: 'c1', name: { en: 'Riyadh', ar: 'الرياض' }, branches: [{ id: 'b9', name: { en: 'north', ar: 'فرع' } }, { id: 'b8', name: { en: 'Old', ar: 'قديم' } }] }, { id: 'hq', name: { en: 'Head office', ar: 'المركز' } }];
+  const go = (months: number, startMonth = '2027-01', f: any = firstFile()) => cleanFirstBudget(f, { pack: KSA_LPG, regions: mine as any, params: DEFAULT_PARAMS, startMonth, months });
+  const f = go(36);
+  assert.deepEqual(f.regions.map((r) => [r.id, (r.branches || []).map((b) => b.id)]), [['c1', ['b9', 'b8', 'next']], ['hq', []], ['hail', ['hail1']]], 'same names keep their own ids, nothing is removed');
+  assert.deepEqual(f.regions[0].branches![0].ops, { stores: 1, cars: 3, own: 2, outsourced: 1 }, 'only known facts are kept');
+  assert.deepEqual([f.departments.sales.lines[0].region, f.departments.sales.lines[0].branch, f.departments.hr.positions[0].branch], ['c1', 'b9', 'b9']);
+  const keys = monthKeys('2027-01', 36), t = compareTargets(f.targets, keys, consolidate(KSA_LPG, keys, Object.entries(f.departments).map(([dept, body]) => ({ dept, body }))).byItem);
+  assert.deepEqual(t.rows.map((r) => r.years.map((y) => y.budget)), [[3600, 3600, 3600], [1200, 1200, 1200]]);
+  const pl = branchPl(exploreRows(KSA_LPG, Object.entries(f.departments).map(([dept, body]) => ({ dept, body, status: 'draft', revision: 1 }))), [0, 11]).find((x) => x.branch === 'b9')!;
+  assert.deepEqual([pl.revenue, pl.store, pl.cars, pl.people, pl.contribution], [3000, 1200, 1800, 1200, 1800]);
+  assert.deepEqual(areasOf(f.regions).map((a) => [a.area.en, a.branches.length]), [['North Riyadh', 1], ['Riyadh', 2], ['Hail', 1]]);
+  // a one-year round in 2028 takes that year; the second driver starts in March
+  const y = go(12, '2028-01'); assert.equal(y.departments.sales.lines[0].amounts.length, 12); assert.deepEqual([y.departments.hr.positions[1].from, y.departments.hr.positions[1].to], [2, 11]);
+  assert.throws(() => go(12, '2026-07'), /months_not_covered/); assert.throws(() => go(12, '2027-01', { a: 1 }), /not_a_budget_file/);
+  const bad: any = firstFile(); bad.departments.sales.lines[0].point = 'truck'; assert.throws(() => go(12, '2027-01', bad), /unknown_point/);
+  assert.throws(() => cleanStructure({ nodes: [{ id: 'a', parent: 'b', title: { en: 'A' } }, { id: 'b', parent: 'a', title: { en: 'B' } }] }), /invalid_id/, 'a loop is refused');
+});

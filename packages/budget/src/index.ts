@@ -12,17 +12,23 @@ import type { CityDef } from './explore';
 export * from './explore';
 export * from './drill';
 export * from './targets';
+import { cleanOps } from './structure';
+export * from './structure';
+export * from './first';
 
 export class BudgetError extends Error {
   constructor(public code: string) { super(code); }
 }
 
+/** A branch sells from two kinds of point: its store and its cars. */
+export type Point = 'store' | 'cars';
 /** One budget line: an item, a city, and an amount for each month of the cycle (SAR, excluding VAT). */
 export interface Line {
   id: string;
   item: string;
   region: string;
   branch?: string;                            // optional: a branch of that city
+  point?: Point;                              // optional: which sales point earns or spends it
   desc: string;
   amounts: number[];
   note?: string;
@@ -44,11 +50,13 @@ export interface Position {
   medicalAnnual?: number;   // per head; empty uses the company parameter
   ticketAnnual?: number;    // per head
   ticketMonth?: number;     // month index the tickets are bought; empty spreads them
+  outsourced?: boolean;     // supplied by another company: its pay is one service cost, with no GOSI, levy or end of service of ours
+  paysOwnFees?: boolean;    // on our sponsorship but pays the levy and iqama himself
 }
 export interface SubmissionBody { lines: Line[]; positions: Position[]; study?: Study; plan?: DeptPlan }
 
 // A round can run up to three years, so a company can budget the short run (1 year) and the mid run (3 years).
-export const MAX_LINES = 600, MAX_POSITIONS = 300, MAX_MONTHS = 36;
+export const MAX_LINES = 600, MAX_POSITIONS = 500, MAX_MONTHS = 36;
 const ID = /^[A-Za-z0-9_-]{1,40}$/;
 const round2 = (x: number) => Math.round(x * 100) / 100;
 
@@ -85,13 +93,14 @@ export function positionLines(p: Position, months: number, params: HrParams): Li
   const gosiBase = Math.min(Math.max(p.basic + p.housing, params.gosiFloor), params.gosiCap);
   const eosbWage = p.basic + p.housing + p.transport;
   const tag = (item: string, amounts: number[], desc: string): Line => ({ id: p.id + ':' + item, item, region: p.region, ...(p.branch ? { branch: p.branch } : {}), desc, amounts, posId: p.id });
-  const label = `${p.title} × ${p.headcount}`;
+  const label = p.headcount === 1 ? p.title : `${p.title} × ${p.headcount}`;
+  if (p.outsourced) return [tag('hr_outsourced', each(wage), label)].filter((l) => l.amounts.some((x) => x !== 0));
   const out: Line[] = [
     tag('hr_salaries', each(wage), label),
     tag('hr_gosi', each(gosiBase * (p.saudi ? params.gosiSaudiEmployer : params.gosiNonSaudiEmployer)), label),
     tag('hr_eosb', each((eosbWage * (p.eosbFullMonth ? 1 : 0.5)) / 12), label)
   ];
-  if (!p.saudi) {
+  if (!p.saudi && !p.paysOwnFees) {
     out.push(tag('hr_levy', each(params.expatLevyMonthly), label));
     out.push(tag('hr_iqama', each((params.iqamaAnnual + params.workPermitAnnual) / 12), label));
   }
@@ -115,7 +124,8 @@ export interface CleanCtx { pack: Pack; dept: string; months: number; regions: s
  */
 export function cleanSubmission(input: unknown, c: CleanCtx): SubmissionBody {
   const b = (input && typeof input === 'object' ? input : {}) as { lines?: unknown; positions?: unknown; study?: unknown; plan?: unknown };
-  const rawLines = Array.isArray(b.lines) ? b.lines : [];
+  // lines the calculator wrote come back with the page; they are rebuilt below, so they neither count nor matter
+  const rawLines = (Array.isArray(b.lines) ? b.lines : []).filter((l: any) => !l?.posId);
   const rawPos = Array.isArray(b.positions) ? b.positions : [];
   if (rawLines.length > MAX_LINES) throw new BudgetError('too_many_lines');
   if (rawPos.length > MAX_POSITIONS) throw new BudgetError('too_many_positions');
@@ -153,12 +163,11 @@ export function cleanSubmission(input: unknown, c: CleanCtx): SubmissionBody {
       from, to, eosbFullMonth: r?.eosbFullMonth === true,
       medicalAnnual: r?.medicalAnnual === undefined || r?.medicalAnnual === null || r?.medicalAnnual === '' ? undefined : num(r.medicalAnnual, at + '.medicalAnnual', { max: 1e7 }),
       ticketAnnual: r?.ticketAnnual === undefined || r?.ticketAnnual === null || r?.ticketAnnual === '' ? undefined : num(r.ticketAnnual, at + '.ticketAnnual', { max: 1e7 }),
-      ticketMonth: tm
+      ticketMonth: tm, ...(r?.outsourced === true ? { outsourced: true } : {}), ...(r?.paysOwnFees === true ? { paysOwnFees: true } : {})
     };
   });
   const lines: Line[] = [];
   rawLines.forEach((r: any, i) => {
-    if (r?.posId) return;   // calculator output is rebuilt below
     const at = 'lines.' + i;
     const item = itemOf(c.pack, text(r?.item, at + '.item', 40, true));
     if (!item || item.dept !== c.dept) throw new BudgetError('item_not_in_department:' + at);
@@ -177,7 +186,8 @@ export function cleanSubmission(input: unknown, c: CleanCtx): SubmissionBody {
       amounts = a.map((x: unknown, m: number) => num(x, at + '.amounts.' + m, { min: item.kind === 'revenue' || item.kind === 'opex' ? -1e10 : 0 }));
     }
     const note = text(r?.note, at + '.note', 500);
-    lines.push({ id: uid(r?.id, at), item: item.id, region: regionOk(text(r?.region, at + '.region', 40, true), at), ...branchOf(r?.branch, r?.region, at), desc: text(r?.desc, at + '.desc', 200), amounts, ...(note ? { note } : {}), ...(basis ? { basis } : {}) });
+    if (r?.point !== undefined && r.point !== '' && r.point !== 'store' && r.point !== 'cars') throw new BudgetError('unknown_point:' + at);
+    lines.push({ id: uid(r?.id, at), item: item.id, region: regionOk(text(r?.region, at + '.region', 40, true), at), ...branchOf(r?.branch, r?.region, at), ...(r?.point ? { point: r.point as Point } : {}), desc: text(r?.desc, at + '.desc', 200), amounts, ...(note ? { note } : {}), ...(basis ? { basis } : {}) });
   });
   for (const p of positions) lines.push(...positionLines(p, c.months, c.params));
   return { lines, positions, study: cleanStudy(b.study), plan: cleanPlan(b.plan, c.months) };
@@ -271,7 +281,11 @@ export function cleanRegions(v: unknown): CityDef[] {
       const bid = typeof b?.id === 'string' && /^[a-z0-9_-]{1,40}$/.test(b.id) && b.id !== '-' ? b.id : '';
       if (!bid || branchIds.has(bid)) throw new BudgetError('invalid_id:' + at);
       branchIds.add(bid);
-      return { id: bid, name: { en: text(b?.name?.en, at + '.en', 80, true), ar: text(b?.name?.ar, at + '.ar', 80, true) } };
+      const area = b?.area && typeof b.area === 'object' ? { en: text(b.area.en, at + '.area', 60), ar: text(b.area.ar, at + '.area', 60) } : null, ops = cleanOps(b?.ops);
+      return {
+        id: bid, name: { en: text(b?.name?.en, at + '.en', 80, true), ar: text(b?.name?.ar, at + '.ar', 80, true) },
+        ...(area?.en ? { area: { en: area.en, ar: area.ar || area.en } } : {}), ...(ops ? { ops } : {}), ...(b?.planned === true ? { planned: true } : {})
+      };
     });
     return { id, name: { en: text(r?.name?.en, 'regions.' + i + '.en', 60, true), ar: text(r?.name?.ar, 'regions.' + i + '.ar', 60, true) }, ...(branches.length ? { branches } : {}) };
   });

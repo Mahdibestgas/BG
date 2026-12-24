@@ -55,10 +55,10 @@ export const DRILL_SIGNS = {
 } satisfies Record<string, DrillSign>;
 export type DrillMeasure = keyof typeof DRILL_SIGNS;
 
-export interface BudgetFilter { dept?: string; region?: string; branch?: string; item?: string | string[]; group?: string }
+export interface BudgetFilter { dept?: string; region?: string; branch?: string; item?: string | string[]; group?: string; point?: string }
 /** The budget rows behind a figure, with their sign. */
 export function drillRows(rows: ExploreRow[], measure: DrillMeasure, f: BudgetFilter = {}): Array<{ row: ExploreRow; sign: 1 | -1 }> {
   const signs = DRILL_SIGNS[measure] as DrillSign, items = f.item === undefined ? null : Array.isArray(f.item) ? f.item : [f.item];
-  return rows.filter((r) => signs[r.pl] && (!f.dept || r.dept === f.dept) && (!f.region || r.region === f.region) && (!f.branch || (r.branch || '-') === f.branch) && (!f.group || r.group.en === f.group) && (!items || items.includes(r.item)))
+  return rows.filter((r) => signs[r.pl] && (!f.dept || r.dept === f.dept) && (!f.region || r.region === f.region) && (!f.branch || (r.branch || '-') === f.branch) && (!f.group || r.group.en === f.group) && (!f.point || (r.point || '-') === f.point) && (!items || items.includes(r.item)))
     .map((row) => ({ row, sign: signs[row.pl]! }));
 }

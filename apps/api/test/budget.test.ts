@@ -452,3 +452,36 @@ test('targets: owner loads them, a head sees only lines fully their own, guidanc
   m = await meta(O); assert.equal(m.targets, null); assert.equal(m.guidance.items.op_rent, 5, 'removing targets keeps guidance');
   assert.equal((await O.call('PUT', '/api/budget/guidance', { source: 'x', items: {} })).status, 200);
 });
+
+test('a first budget: preview saves nothing, loading fills drafts only, entered work and submitted budgets are safe', async () => {
+  const id = (await O.call('POST', '/api/budget/cycles', { name: 'First budget round', startMonth: '2030-01', months: 12 })).body.id, m12 = (x: number) => new Array(12).fill(x);
+  const file = {
+    kind: 'khitta-budget', source: 'Made-up plan', startMonth: '2030-01', months: 12,
+    targets: { source: 'Made-up plan', years: ['2030'], lines: [{ id: 'sales', name: { en: 'Sales', ar: 'المبيعات' }, kind: 'revenue', items: ['sa_branch_cash'], amounts: [1200] }] },
+    regions: [{ id: 'riyadh', name: { en: 'Riyadh', ar: 'الرياض' }, branches: [{ id: 'fb1', name: { en: 'First', ar: 'الأول' }, area: { en: 'East', ar: 'الشرق' }, ops: { stores: 1, cars: 4 } }] }],
+    structure: { source: 'x', note: '', nodes: [{ id: 'ceo', parent: '', title: { en: 'CEO', ar: 'الرئيس' }, own: 1, outsourced: 0 }] },
+    departments: { sales: { lines: [{ id: 'a', item: 'sa_branch_cash', region: 'riyadh', branch: 'fb1', point: 'cars', desc: '', amounts: m12(100) }] }, operations: { lines: [{ id: 'a', item: 'op_rent', region: 'riyadh', branch: 'fb1', desc: '', amounts: m12(10) }] }, marketing: { lines: [{ id: 'a', item: 'mk_digital', region: 'company', desc: '', amounts: m12(1) }] } }
+  };
+  const url = `/api/budget/cycles/${id}/first-budget`, meta = async (c: Client) => (await c.call('GET', '/api/budget/meta')).body, dept = async (d: string) => (await O.call('GET', `/api/budget/cycles/${id}/departments/${d}`)).body.submission;
+  for (const c of [HR, OPS]) assert.equal((await c.call('POST', url, { file })).status, 403, 'owner only');
+  assert.ok([403, 404].includes((await X.call('POST', url, { file })).status), 'another company cannot reach the round');
+  // operations typed something already, marketing is submitted
+  assert.equal((await O.call('PUT', `/api/budget/cycles/${id}/departments/operations`, { version: 0, body: { lines: [{ id: 'mine', item: 'op_rent', region: 'company', desc: 'typed', amounts: m12(7) }], positions: [] } })).status, 200);
+  assert.equal((await O.call('PUT', `/api/budget/cycles/${id}/departments/marketing`, { version: 0, body: { lines: [{ id: 'mine', item: 'mk_digital', region: 'company', desc: '', amounts: m12(7) }], positions: [] } })).status, 200);
+  const sb = await O.call('POST', `/api/budget/cycles/${id}/departments/marketing/submit`, { version: (await dept('marketing')).version }); assert.ok(sb.status < 300, JSON.stringify(sb.body));
+  const before = await meta(O), look = await O.call('POST', url, { file, preview: true });
+  assert.equal(look.status, 201, JSON.stringify(look.body)); assert.equal(look.body.saved, false);
+  assert.deepEqual(look.body.plan.map((x: any) => x.action), ['fill', 'keep', 'locked']); assert.deepEqual([look.body.years[0].revenue, look.body.years[0].planRevenue], [1200, 1200]);
+  assert.deepEqual(await meta(O), before, 'a preview changes nothing'); assert.equal(await dept('sales'), null);
+  const load = await O.call('POST', url, { file, replace: ['marketing'] }); assert.equal(load.status, 201, JSON.stringify(load.body));
+  assert.equal((await dept('sales')).status, 'draft'); assert.equal((await dept('sales')).body.lines[0].point, 'cars');
+  assert.equal((await dept('operations')).body.lines[0].desc, 'typed', 'work already entered stays'); assert.equal((await dept('marketing')).status, 'submitted'); assert.equal((await dept('marketing')).body.lines[0].amounts[0], 7, 'a submitted budget is never replaced');
+  assert.equal((await O.call('POST', url, { file, replace: ['operations'] })).status, 201); assert.equal((await dept('operations')).body.lines[0].amounts[0], 10, 'replaced only when named');
+  const m = await meta(O); assert.equal(m.structure.nodes.length, 1); assert.equal(m.targets.lines.length, 1);
+  assert.ok(before.regions.every((r: any) => m.regions.some((y: any) => y.id === r.id)), 'no city is lost'); assert.deepEqual(m.regions.find((r: any) => r.id === 'riyadh').branches.find((b: any) => b.id === 'fb1').ops, { stores: 1, cars: 4 });
+  const h = await meta(OPS); assert.equal(h.structure, null); assert.ok(!JSON.stringify(h.regions).includes('"ops"'), 'staffing is not for department heads');
+  assert.equal((await O.call('PUT', '/api/budget/guidance', { source: 'Bank', items: { op_rent: 5 } })).status, 200); assert.equal((await meta(O)).structure.nodes.length, 1, 'guidance keeps the structure');
+  assert.equal((await O.call('PUT', '/api/budget/structure', { nodes: [{ id: 'a', parent: 'zz', title: { en: 'A' } }] })).status, 400); assert.equal((await OPS.call('PUT', '/api/budget/structure', { nodes: [] })).status, 403);
+  for (const bad of [null, {}, { ...file, startMonth: '2026-01' }, { ...file, departments: { nope: {} } }, { ...file, regions: 'x' }, { ...file, structure: null }]) assert.equal((await O.call('POST', url, { file: bad })).status, 400, JSON.stringify(bad)?.slice(0, 60));
+  const x = await fetch(`${base}/api/budget/cycles/${id}/export.xlsx?lang=ar`, { headers: { cookie: O.cookie } }); assert.equal(x.status, 200); assert.ok((await x.arrayBuffer()).byteLength > 20000);
+});

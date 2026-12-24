@@ -32,6 +32,7 @@ export class Sheet {
     row.set(c, { v, f, s: this.book.style(s) });
     return this;
   }
+  get(r: number, c: number): string | number | null { return this.cells.get(r)?.get(c)?.v ?? null; }
   fill(r1: number, c1: number, r2: number, c2: number, s: Style) { for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) if (!this.cells.get(r)?.has(c)) this.set(r, c, null, s); }
   merge(r1: number, c1: number, r2: number, c2: number, s?: Style) { if (s) this.fill(r1, c1, r2, c2, s); if (r1 !== r2 || c1 !== c2) this.merges.push(A(r1, c1) + ':' + A(r2, c2)); }
   w(c: number, width: number) { this.widths.set(c, width); }

@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { Loading } from '../ui/Loading';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
-import { compareTargets, KIND_NAMES, positionLines, type Targets, type TargetKind, type CityDef, type Consolidated, type HrParams, type Item, type Kind, type Line, type Position, type Txt } from '@cf13/budget';
+import { compareTargets, KIND_NAMES, positionLines, type Targets, type TargetKind, type CityDef, type Structure, type Consolidated, type HrParams, type Item, type Kind, type Line, type Position, type Txt } from '@cf13/budget';
 import { api, ApiError } from '../api';
 import { useSession } from '../App';
 import { useI18n } from '../i18n';
@@ -10,6 +10,7 @@ import { EMPTY_PLAN, EMPTY_STUDY, exploreRows, type BudgetFilter, type DeptPlan,
 import { DeptVariance, PlanEditor, StudyEditor, ToCashPlan } from './BudgetCycle';
 import { CountUp, deptColor, Donut, HBars, MoneyFlow, MonthColumns } from '../ui/bgtCharts';
 import { DeptTasks } from './Tasks';
+import { FirstBudgetLoader } from './FirstBudget';
 import { measureOf, Num, useBudgetDrill } from '../ui/Drill';
 
 // ---------------------------------------------------------------- shared
@@ -18,7 +19,7 @@ export interface Meta {
   you: { role: string; department: string | null };
   pack: { id: string; name: Txt; departments: Array<{ id: string; name: Txt; covers: Txt }>; allDepartments: Array<{ id: string; name: Txt }>; items: Item[] };
   regions: CityDef[]; params: HrParams; settingsVersion: number; cycles: Cycle[];
-  guidance: Guidance | null; targets: Targets | null;
+  guidance: Guidance | null; targets: Targets | null; structure?: Structure | null;
 }
 interface Guidance { source: string; period: string; note: string; updatedAt: string; items: Record<string, number> }
 type Status = 'not_started' | 'draft' | 'submitted' | 'approved' | 'returned';
@@ -69,7 +70,7 @@ export function BudgetHome() {
   useEffect(() => {
     if (!cycleId || s.me.role === 'contributor') return;
     api('GET', `/api/budget/cycles/${cycleId}/status`).then(setBoard).catch((e) => setMsg({ ok: false, t: err(e.code) }));
-  }, [cycleId, s.me.role, err]);
+  }, [cycleId, s.me.role, err, meta]);
 
   if (error) return <p className="msg err">{err(error)}</p>;
   if (!meta) return <Loading />;
@@ -126,6 +127,7 @@ export function BudgetHome() {
 
       {owner && meta.cycles.length === 0 && <QuickStart meta={meta} onDone={(id) => { reload(); setCycleId(id); }} />}
       {!owner && meta.cycles.length === 0 && <p className="empty">{T('No budget round is open yet. The owner opens one.', 'لا توجد دورة ميزانية مفتوحة بعد. يفتحها المالك.')}</p>}
+      {owner && cycle && cycle.status === 'open' && <FirstBudgetLoader key={cycle.id} cycle={cycle} departments={meta.pack.allDepartments} onDone={(t) => { reload(); setCycleId(cycle.id); setMsg({ ok: true, t }); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />}
       {(owner || s.me.role === 'finance') && <TargetsLoader meta={meta} onDone={(t) => { reload(); setMsg({ ok: true, t }); }} />}
       {(owner || s.me.role === 'finance') && <GuidanceLoader meta={meta} onDone={(t) => { reload(); setMsg({ ok: true, t }); }} />}
       {owner && <NewCycle onDone={(id) => { reload(); setCycleId(id); }} />}
@@ -290,6 +292,7 @@ export function DeptBudget() {
   const [study, setStudy] = useState<Study>(EMPTY_STUDY), [plan, setPlan] = useState<DeptPlan>(EMPTY_PLAN), [tab, setTab] = useState<'study' | 'plan' | 'budget' | 'report'>('study');
   const [lv, setLv] = useState<'cards' | 'table'>(() => { try { return localStorage.getItem('cf13.lineView') === 'table' ? 'table' : 'cards'; } catch { return 'cards'; } });
   const pickLv = (v: 'cards' | 'table') => { setLv(v); try { localStorage.setItem('cf13.lineView', v); } catch { /* private window */ } };
+  const [find, setFind] = useState(''), [inBr, setInBr] = useState(''), [cap, setCap] = useState(30);
   const [dirty, setDirty] = useState(false), [busy, setBusy] = useState(false), [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null), [comment, setComment] = useState('');
   const load = useCallback(() => api<DeptData>('GET', `/api/budget/cycles/${cycleId}/departments/${dept}`).then((r) => {
     setD(r); setLines((r.submission?.body.lines || []).filter((l) => !l.posId)); setPositions(r.submission?.body.positions || []); setStudy({ ...EMPTY_STUDY, ...(r.submission?.body.study || {}) }); setPlan({ ...EMPTY_PLAN, ...(r.submission?.body.plan || {}) }); setDirty(false);
@@ -347,7 +350,10 @@ export function DeptBudget() {
     return known[base] ? txt(known[base]) + at : err(code);
   };
 
-  const setLine = (i: number, fn: (l: Line) => Line) => { setLines(lines.map((l, j) => (j === i ? norm(fn(l)) : l))); touch(); };
+  // long budgets open in pieces: find by words, city or branch, thirty at a time. Totals always cover what is found.
+  const words = find.trim().toLowerCase(), brName = (l: Line) => txt(meta.regions.find((r) => r.id === l.region)?.branches?.find((b) => b.id === l.branch)?.name);
+  const found = lines.map((l, i) => ({ l, i })).filter(({ l }) => (!inBr || l.region + '/' + (l.branch || '') === inBr || l.region === inBr) && (!words || [txt(itemOf(l.item)?.name), l.desc, brName(l), regionName(l.region)].join(' ').toLowerCase().includes(words)));
+  const vis = found.slice(0, cap), setLine = (i: number, fn: (l: Line) => Line) => { setLines(lines.map((l, j) => (j === i ? norm(fn(l)) : l))); touch(); };
   const addLine = (item: string) => { setLines([...lines, { id: uid(), item, region: 'company', desc: '', amounts: new Array(n).fill(meta.guidance?.items[item] ? 0 : 0) }]); touch(); };
   // one line becomes one line per city, the amounts shared equally (quantities too, for quantity x price lines)
   const splitLine = (i: number) => { const l = lines[i], cities = meta.regions.filter((r) => r.id !== 'hq'), k = cities.length || 1;
@@ -406,16 +412,20 @@ export function DeptBudget() {
           <div className="seg" role="group" aria-label={T('View', 'العرض')}><button type="button" aria-pressed={lv === 'cards'} onClick={() => pickLv('cards')}>{T('Cards', 'بطاقات')}</button><button type="button" aria-pressed={lv === 'table'} onClick={() => pickLv('table')}>{T('Spreadsheet', 'جدول')}</button></div></div>
         <p className="sub">{T('One line per item and city. Use quantity × price where the item has a unit (cylinders, litres, vehicles).', 'سطر لكل بند ومدينة. استخدم الكمية × السعر للبنود التي لها وحدة (أسطوانات، لترات، مركبات).')}</p>
         {lines.length === 0 && <p className="empty" style={{ marginTop: 12 }}>{T('No lines yet. Add the first item below.', 'لا توجد أسطر بعد. أضف أول بند أدناه.')}</p>}
-        {lines.length > 0 && lv === 'cards' && <div className="lc-list">{lines.map((l, i) => (
+        {lines.length > 12 && <div className="ln-find">
+          <input className="pill" value={find} onChange={(e) => { setFind(e.target.value); setCap(30); }} placeholder={T('Find an item or branch', 'ابحث عن بند أو فرع')} aria-label={T('Find an item or branch', 'ابحث عن بند أو فرع')} />
+          <select className="pill" value={inBr} onChange={(e) => { setInBr(e.target.value); setCap(30); }} aria-label={T('City or branch', 'المدينة أو الفرع')}><option value="">{T('All branches', 'كل الفروع')}</option>{meta.regions.filter((r) => lines.some((l) => l.region === r.id)).map((r) => <optgroup key={r.id} label={txt(r.name)}><option value={r.id}>{T('All of ', 'كل ')}{txt(r.name)}</option>{(r.branches || []).filter((b) => lines.some((l) => l.branch === b.id)).map((b) => <option key={b.id} value={r.id + '/' + b.id}>{txt(b.name)}</option>)}</optgroup>)}</select>
+          <span className="sub" style={{ margin: 0 }}>{T(`${found.length} of ${lines.length} lines`, `${found.length} من ${lines.length} سطرًا`)}</span>{(find || inBr) && <button type="button" className="link" onClick={() => { setFind(''); setInBr(''); }}>{T('Clear', 'مسح')}</button>}</div>}
+        {lines.length > 0 && lv === 'cards' && <div className="lc-list">{vis.map(({ l, i }) => (
           <LineCard key={l.id} line={l} item={itemOf(l.item)} groups={groups} regions={meta.regions} months={d.cycle.monthKeys} editable={editable}
             guide={meta.guidance?.items[l.item]} onChange={(fn) => setLine(i, fn)} onRemove={() => { setLines(lines.filter((_, j) => j !== i)); touch(); }} onSplit={() => splitLine(i)} onBranches={() => splitBranches(i)} />))}
-          <div className="lc-total"><span>{T('Total of these lines', 'إجمالي هذه الأسطر')}</span><b className="num">{m(sum(lines.map((l) => sum(l.amounts))))}</b><small>{T('a month on average ', 'متوسط شهري ')}{m(sum(lines.map((l) => sum(l.amounts))) / Math.max(1, n))}</small></div>
+          <div className="lc-total"><span>{T('Total of these lines', 'إجمالي هذه الأسطر')}</span><b className="num">{m(sum(found.map(({ l }) => sum(l.amounts))))}</b><small>{T('a month on average ', 'متوسط شهري ')}{m(sum(found.map(({ l }) => sum(l.amounts))) / Math.max(1, n))}</small></div>
         </div>}
         {lines.length > 0 && lv === 'table' && (
           <div className="ledger-wrap" style={{ marginTop: 12 }}>
             <table className="ledger bgt-grid">
               <thead><tr><th className="lab">{T('Item, city, description', 'البند والمدينة والوصف')}</th>{d.cycle.monthKeys.map((k) => <th key={k}>{monthLabel(k, lang)}</th>)}<th>{T('Total', 'الإجمالي')}</th></tr></thead>
-              <tbody>{lines.map((l, i) => {
+              <tbody>{vis.map(({ l, i }) => {
                 const it = itemOf(l.item);
                 const qty = l.basis ? l.basis.qty : null;
                 return (
@@ -445,11 +455,12 @@ export function DeptBudget() {
                   </Fragment>
                 );
               })}
-                <tr className="tot"><td className="lab">{T('Total of these lines', 'إجمالي هذه الأسطر')}</td>{d.cycle.monthKeys.map((_, k) => <td key={k} className="num">{acc(sum(lines.map((l) => l.amounts[k])))}</td>)}<td className="num">{acc(sum(lines.map((l) => sum(l.amounts))))}</td></tr>
+                <tr className="tot"><td className="lab">{T('Total of these lines', 'إجمالي هذه الأسطر')}</td>{d.cycle.monthKeys.map((_, k) => <td key={k} className="num">{acc(sum(found.map(({ l }) => l.amounts[k])))}</td>)}<td className="num">{acc(sum(found.map(({ l }) => sum(l.amounts))))}</td></tr>
               </tbody>
             </table>
           </div>
         )}
+        {found.length > vis.length && <div className="actions"><button type="button" className="btn ghost" onClick={() => setCap(cap + 60)}>{T(`Show more (${found.length - vis.length} left)`, `عرض المزيد (بقي ${found.length - vis.length})`)}</button></div>}
         {editable && <div className="actions"><select className="pill" value="" onChange={(e) => e.target.value && addLine(e.target.value)} aria-label={T('Add a line', 'إضافة سطر')}>
           <option value="">{T('+ Add a line…', '+ إضافة سطر…')}</option>
           {groups.map((gr) => <optgroup key={gr.g.en} label={txt(gr.g)}>{gr.items.filter((x) => !(dept === 'hr' && ['hr_salaries', 'hr_gosi', 'hr_eosb', 'hr_levy', 'hr_iqama'].includes(x.id))).map((x) => <option key={x.id} value={x.id}>{txt(x.name)}</option>)}</optgroup>)}
@@ -629,7 +640,8 @@ function LineCard({ line: l, item: it, groups, regions, months, editable, guide,
         <select className="lc-city" disabled={!editable} value={l.region} onChange={(e) => onChange((x) => ({ ...x, region: e.target.value, branch: undefined }))} aria-label={T('Applies to', 'ينطبق على')}>
           <option value="company">{T('Whole company', 'الشركة كاملة')}</option>
           <optgroup label={T('By city', 'حسب المدينة')}>{regions.map((r) => <option key={r.id} value={r.id}>{txt(r.name)}</option>)}</optgroup></select>
-        <BranchPick city={regions.find((r) => r.id === l.region)} value={l.branch} disabled={!editable} onPick={(b) => onChange((x) => ({ ...x, branch: b }))} />
+        <BranchPick city={regions.find((r) => r.id === l.region)} value={l.branch} disabled={!editable} onPick={(b) => onChange((x) => ({ ...x, branch: b, ...(b ? {} : { point: undefined }) }))} />
+        {l.branch && it?.kind === 'revenue' && <select className="lc-city" disabled={!editable} value={l.point || ''} onChange={(e) => onChange((x) => ({ ...x, point: (e.target.value || undefined) as Line['point'] }))} aria-label={T('Sales point', 'نقطة البيع')}><option value="">{T('Store and cars', 'المتجر والسيارات')}</option><option value="store">{T('Store', 'المتجر')}</option><option value="cars">{T('Cars', 'السيارات')}</option></select>}
         {editable && <button type="button" className="lc-x" onClick={onRemove} aria-label={T('Remove this line', 'حذف هذا السطر')} title={T('Remove', 'حذف')}>×</button>}
       </div>
       <input className="lc-desc" disabled={!editable} placeholder={T('What is it for? (optional)', 'لأي غرض؟ (اختياري)')} value={l.desc} onChange={(e) => onChange((x) => ({ ...x, desc: e.target.value }))} />
@@ -640,7 +652,7 @@ function LineCard({ line: l, item: it, groups, regions, months, editable, guide,
             <label><span>{T('Price each', 'سعر الوحدة')}</span><NumInput disabled={!editable} label={T('Price', 'السعر')} className="lc-mid num" value={l.basis.price} onValue={(v) => onChange((x) => ({ ...x, basis: { ...x.basis!, price: v ?? 0 } }))} /></label>
           </> : <label><span>{T('SAR a month', 'ريال شهريًا')}</span><NumInput disabled={!editable} label={T('Amount a month', 'المبلغ شهريًا')} className="lc-big num" value={flat ? vals[0] : undefined} onValue={(v) => setAll(v ?? 0)} /></label>}
           {!flat && <small className="lc-varies">{T('Varies by month · average ', 'يختلف حسب الشهر · المتوسط ')}{m(avg)}</small>}
-          <div className="lc-sum"><b className="num">{m(tot)}</b><span>{T('for the year', 'للسنة')}</span></div>
+          <div className="lc-sum"><b className="num">{m(tot)}</b><span>{n > 12 ? T('for the whole round', 'للدورة كاملة') : T('for the year', 'للسنة')}</span></div>
           {guide ? <div className={'lc-guide' + (diff !== null && Math.abs(diff) > 0.1 ? ' off' : '')}>
             <span>{T('Guide ', 'الإرشاد ')}<b className="num">{m(guide)}</b>{T(' a month', ' شهريًا')}</span>
             <span><b className="num">{m(guide * 12)}</b>{T(' a year', ' سنويًا')}{l.region !== 'company' ? T(' · whole company', ' · للشركة كاملة') : ''}</span>
@@ -650,7 +662,7 @@ function LineCard({ line: l, item: it, groups, regions, months, editable, guide,
         </div>
         <div className="lc-strip" role="img" aria-label={T('Amount by month', 'المبلغ حسب الشهر')}>
           {l.amounts.map((v, k) => <button type="button" key={k} className={'lc-bar' + (hover === k ? ' on' : '')} style={{ ['--h' as string]: Math.max(4, (Math.abs(v) / mx) * 100) + '%', animationDelay: k * 35 + 'ms' }}
-            onMouseEnter={() => setHover(k)} onMouseLeave={() => setHover(null)} onClick={() => setOpen(true)} title={monthLabel(months[k], lang) + ' · ' + m(v)}><i /><small>{date(months[k] + '-01', lang, { month: 'short' })}</small></button>)}
+            onMouseEnter={() => setHover(k)} onMouseLeave={() => setHover(null)} onClick={() => setOpen(true)} title={monthLabel(months[k], lang) + ' · ' + m(v)}><i /><small>{n <= 12 || k % 3 === 0 ? date(months[k] + '-01', lang, { month: 'short' }) : '\u00a0'}</small></button>)}
           {hover !== null && <span className="lc-tip num">{monthLabel(months[hover], lang)} · {m(l.amounts[hover])}</span>}
         </div>
       </div>
@@ -899,23 +911,33 @@ function Positions({ meta, n, months, positions, editable, onChange, generated }
   const add = () => onChange([...positions, { id: uid(), title: '', forDept: 'operations', region: meta.regions[0]?.id || '', saudi: false, headcount: 1, basic: 0, housing: 0, transport: 0, other: 0, from: 0, to: n - 1, eosbFullMonth: false }]);
   const num = (i: number, k: keyof Position, label: string, w = 92) => <td><NumInput width={w} label={label} disabled={!editable} value={positions[i][k] as number | undefined} onValue={(v) => set(i, { [k]: v === undefined ? (k === 'medicalAnnual' || k === 'ticketAnnual' ? undefined : 0) : v } as Partial<Position>)} /></td>;
   const itemName = (id: string) => txt(meta.pack.items.find((x) => x.id === id)?.name);
+  const [find, setFind] = useState(''), [kind, setKind] = useState(''), [cap, setCap] = useState(40), w = find.trim().toLowerCase();
+  const kindOf = (p: Position) => (p.outsourced ? 'out' : p.paysOwnFees ? 'self' : 'own');
+  const KINDS: Array<[string, string]> = [['own', T('Our sponsorship', 'على كفالتنا')], ['self', T('Our sponsorship, pays own fees', 'على كفالتنا ويتحمل رسومه')], ['out', T('Outsourced', 'عمالة خارجية')]];
+  const cost = useMemo(() => { const c = new Map<string, number>(); for (const l of generated) if (l.posId) c.set(l.posId, (c.get(l.posId) || 0) + sum(l.amounts)); return c; }, [generated]);
+  const hit = positions.map((p, i) => ({ p, i })).filter(({ p }) => (!kind || kindOf(p) === kind) && (!w || [p.title, txt(meta.regions.find((r) => r.id === p.region)?.name), txt(meta.regions.find((r) => r.id === p.region)?.branches?.find((b) => b.id === p.branch)?.name)].join(' ').toLowerCase().includes(w)));
   return (
     <section className="card" style={{ marginTop: 20 }}>
       <h2>{T('Positions and headcount', 'الوظائف وأعداد الموظفين')}</h2>
-      <p className="sub">{T('One row per role and city (not per person). HR prices the headcount of every department. The system adds GOSI, end of service, expat levy, iqama and medical insurance at the company rates.', 'صف لكل وظيفة ومدينة (وليس لكل شخص). تسعّر الموارد البشرية أعداد كل الإدارات، ويضيف النظام التأمينات ونهاية الخدمة والمقابل المالي والإقامة والتأمين الطبي حسب نسب الشركة.')}{!meta.params.confirmed && <b className="warn-t"> {T('Rates not yet confirmed by HR.', 'النسب لم تؤكدها الموارد البشرية بعد.')}</b>}</p>
+      <p className="sub">{T('One row per role, or one per employee with a staff code instead of a name. Staff on our sponsorship add GOSI, end of service, levy, iqama and medical insurance at the company rates. Outsourced staff cost their service only.', 'صف لكل وظيفة، أو صف لكل موظف برمز بدلًا من الاسم. من على كفالتنا تضاف له التأمينات ونهاية الخدمة والمقابل المالي والإقامة والتأمين الطبي حسب نسب الشركة. أما العمالة الخارجية فتكلفتها الخدمة فقط.')}{!meta.params.confirmed && <b className="warn-t"> {T('Rates not yet confirmed by HR.', 'النسب لم تؤكدها الموارد البشرية بعد.')}</b>}</p>
+      {positions.length > 0 && <div className="khz-scroll" style={{ marginTop: 12 }}><table className="tbl"><thead><tr><th>{T('Employment', 'نوع التوظيف')}</th><th className="n">{T('Headcount', 'العدد')}</th><th className="n">{T('A month, on average', 'شهريًا في المتوسط')}</th><th className="n">{T('A year', 'سنويًا')}</th></tr></thead><tbody>
+        {KINDS.map(([k, l]) => { const g = positions.filter((p) => kindOf(p) === k), c = sum(g.map((p) => cost.get(p.id) || 0)); return g.length ? <tr key={k}><td>{l}</td><td className="n num">{g.reduce((t, p) => t + p.headcount, 0)}</td><td className="n num">{acc(c / n)}</td><td className="n num">{acc((c / n) * 12)}</td></tr> : null; })}</tbody></table></div>}
+      {positions.length > 12 && <div className="ln-find"><input className="pill" value={find} onChange={(e) => { setFind(e.target.value); setCap(40); }} placeholder={T('Find a role, code or branch', 'ابحث عن وظيفة أو رمز أو فرع')} aria-label={T('Find a role, code or branch', 'ابحث عن وظيفة أو رمز أو فرع')} />
+        <select className="pill" value={kind} onChange={(e) => { setKind(e.target.value); setCap(40); }} aria-label={T('Employment', 'نوع التوظيف')}><option value="">{T('All employment types', 'كل أنواع التوظيف')}</option>{KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select><span className="sub" style={{ margin: 0 }}>{T(`${hit.length} of ${positions.length} rows`, `${hit.length} من ${positions.length} صفًا`)}</span></div>}
       {positions.length > 0 && <div className="khz-scroll" style={{ marginTop: 12 }}>
         <table className="tbl bgt-pos"><thead><tr>
-          <th>{T('Role or grade', 'الوظيفة أو الدرجة')}</th><th>{T('Works in', 'تعمل في')}</th><th>{T('City', 'المدينة')}</th><th>{T('Saudi', 'سعودي')}</th><th className="n">{T('Headcount', 'العدد')}</th>
+          <th>{T('Role or grade', 'الوظيفة أو الدرجة')}</th><th>{T('Works in', 'تعمل في')}</th><th>{T('City', 'المدينة')}</th><th>{T('Employment', 'نوع التوظيف')}</th><th>{T('Saudi', 'سعودي')}</th><th className="n">{T('Headcount', 'العدد')}</th><th className="n">{T('Full cost a month', 'التكلفة الكاملة شهريًا')}</th>
           <th className="n">{T('Basic', 'الأساسي')}</th><th className="n">{T('Housing', 'السكن')}</th><th className="n">{T('Transport', 'النقل')}</th><th className="n">{T('Other', 'أخرى')}</th>
           <th>{T('From', 'من')}</th><th>{T('To', 'إلى')}</th><th className="n">{T('Medical a year', 'التأمين الطبي سنويًا')}</th><th className="n">{T('Tickets a year', 'التذاكر سنويًا')}</th><th>{T('Over 5 years', 'أكثر من 5 سنوات')}</th><th />
         </tr></thead>
-          <tbody>{positions.map((p, i) => (
+          <tbody>{hit.slice(0, cap).map(({ p, i }) => (
             <tr key={p.id}>
-              <td><input style={{ width: 150 }} disabled={!editable} value={p.title} onChange={(e) => set(i, { title: e.target.value })} aria-label={T('Role', 'الوظيفة')} /></td>
+              <td><input style={{ width: 250 }} disabled={!editable} value={p.title} onChange={(e) => set(i, { title: e.target.value })} aria-label={T('Role', 'الوظيفة')} /></td>
               <td><select disabled={!editable} value={p.forDept} onChange={(e) => set(i, { forDept: e.target.value })}>{meta.pack.allDepartments.map((x) => <option key={x.id} value={x.id}>{txt(x.name)}</option>)}</select></td>
               <td><select disabled={!editable} value={p.region} onChange={(e) => set(i, { region: e.target.value, branch: undefined })}>{meta.regions.map((r) => <option key={r.id} value={r.id}>{txt(r.name)}</option>)}</select> <BranchPick city={meta.regions.find((r) => r.id === p.region)} value={p.branch} disabled={!editable} onPick={(b) => set(i, { branch: b })} /></td>
+              <td><select style={{ width: 230, maxWidth: 'none' }} disabled={!editable} value={kindOf(p)} onChange={(e) => set(i, { outsourced: e.target.value === 'out' || undefined, paysOwnFees: e.target.value === 'self' || undefined })} aria-label={T('Employment', 'نوع التوظيف')}>{KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></td>
               <td><input type="checkbox" disabled={!editable} checked={p.saudi} onChange={(e) => set(i, { saudi: e.target.checked })} aria-label={T('Saudi', 'سعودي')} /></td>
-              {num(i, 'headcount', T('Headcount', 'العدد'), 64)}{num(i, 'basic', T('Basic', 'الأساسي'))}{num(i, 'housing', T('Housing', 'السكن'))}{num(i, 'transport', T('Transport', 'النقل'))}{num(i, 'other', T('Other', 'أخرى'))}
+              {num(i, 'headcount', T('Headcount', 'العدد'), 64)}<td className="n num"><b>{acc((cost.get(p.id) || 0) / Math.max(1, p.to - p.from + 1))}</b></td>{num(i, 'basic', T('Basic', 'الأساسي'))}{num(i, 'housing', T('Housing', 'السكن'))}{num(i, 'transport', T('Transport', 'النقل'))}{num(i, 'other', T('Other', 'أخرى'))}
               <td><select disabled={!editable} value={p.from} onChange={(e) => set(i, { from: Number(e.target.value), to: Math.max(Number(e.target.value), p.to) })}>{months.map((k, j) => <option key={k} value={j}>{monthLabel(k, lang)}</option>)}</select></td>
               <td><select disabled={!editable} value={p.to} onChange={(e) => set(i, { to: Number(e.target.value) })}>{months.map((k, j) => j >= p.from && <option key={k} value={j}>{monthLabel(k, lang)}</option>)}</select></td>
               {num(i, 'medicalAnnual', T('Medical a year', 'التأمين الطبي'))}{num(i, 'ticketAnnual', T('Tickets a year', 'التذاكر'))}
@@ -923,12 +945,13 @@ function Positions({ meta, n, months, positions, editable, onChange, generated }
               <td>{editable && <button type="button" className="link danger" onClick={() => onChange(positions.filter((_, j) => j !== i))}>{T('Remove', 'حذف')}</button>}</td>
             </tr>))}</tbody></table>
       </div>}
-      {editable && <div className="actions"><button type="button" className="btn ghost" onClick={add}>{T('+ Add a position', '+ إضافة وظيفة')}</button></div>}
+      {hit.length > cap && <div className="actions"><button type="button" className="btn ghost" onClick={() => setCap(cap + 80)}>{T(`Show more (${hit.length - cap} left)`, `عرض المزيد (بقي ${hit.length - cap})`)}</button></div>}
+      {editable && <div className="actions"><button type="button" className="btn ghost" onClick={() => { setFind(''); setKind(''); setCap(positions.length + 40); add(); }}>{T('+ Add a position', '+ إضافة وظيفة')}</button></div>}
       {generated.length > 0 && <>
         <h3 className="an-h3">{T('What the positions cost, a year', 'تكلفة الوظائف سنويًا')}</h3>
         <div className="khz-scroll"><table className="tbl"><thead><tr><th>{T('Item', 'البند')}</th><th className="n">{T('A year', 'سنويًا')}</th><th className="n">{T('A month, on average', 'شهريًا في المتوسط')}</th></tr></thead><tbody>
-          {['hr_salaries', 'hr_gosi', 'hr_eosb', 'hr_levy', 'hr_iqama', 'hr_medical', 'hr_tickets'].map((id) => { const tot = sum(generated.filter((l) => l.item === id).map((l) => sum(l.amounts))); return tot ? <tr key={id}><td>{itemName(id)}</td><td className="n num">{acc(tot)}</td><td className="n num">{acc(tot / n)}</td></tr> : null; })}
-          <tr className="tot"><td><b>{T('Total people cost', 'إجمالي تكلفة الموظفين')}</b></td><td className="n num"><b>{acc(sum(generated.map((l) => sum(l.amounts))))}</b></td><td className="n num"><b>{acc(sum(generated.map((l) => sum(l.amounts))) / n)}</b></td></tr>
+          {['hr_salaries', 'hr_outsourced', 'hr_gosi', 'hr_eosb', 'hr_levy', 'hr_iqama', 'hr_medical', 'hr_tickets'].map((id) => { const tot = sum(generated.filter((l) => l.item === id).map((l) => sum(l.amounts))); return tot ? <tr key={id}><td>{itemName(id)}</td><td className="n num">{acc((tot / n) * 12)}</td><td className="n num">{acc(tot / n)}</td></tr> : null; })}
+          <tr className="tot"><td><b>{T('Total people cost', 'إجمالي تكلفة الموظفين')}</b></td><td className="n num"><b>{acc((sum(generated.map((l) => sum(l.amounts))) / n) * 12)}</b></td><td className="n num"><b>{acc(sum(generated.map((l) => sum(l.amounts))) / n)}</b></td></tr>
         </tbody></table></div>
       </>}
     </section>

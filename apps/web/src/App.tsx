@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { StructureScreen } from './screens/Structure';
 import { Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import type { Theme } from '@cf13/theme';
 import { api, type Me, type PlanSummary } from './api';
@@ -120,6 +121,7 @@ export function App() {
           <Route path="/reports/budget-explorer" element={<BudgetExplore />} />
           <Route path="/budget/:cycle/:dept" element={<DeptBudget />} />
           <Route path="/people" element={<People />} />
+          {state.me.role !== 'viewer' && <Route path="/structure" element={<StructureScreen />} />}
           {state.me.role !== 'viewer' && <Route path="/tasks" element={<Tasks />} />}
           {state.me.role !== 'viewer' && <Route path="/business-plan/:n?" element={<WorkbookScreen />} />}
           <Route path="/companies" element={<Companies />} />

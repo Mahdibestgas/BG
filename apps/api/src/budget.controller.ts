@@ -6,7 +6,7 @@ import { DEFAULT_THEME, type Theme } from '@cf13/theme';
 import { budgetWorkbook, type ExportInput } from './budgetExport';
 import { imageInfo } from './xlsx';
 import {
-  BudgetError, budgetToCashPlan, cleanActuals, cleanCommentary, cleanParams, cleanTargets, targetsForDept, type Targets, EXPLAIN_RULE, lineToDate, cleanRegions, cleanSubmission, consolidate, DEFAULT_PARAMS, deptOf, exploreRows, filterRows, itemOf, monthKeys, packOf, readiness, sum, varianceRows,
+  BudgetError, budgetToCashPlan, cleanActuals, cleanFirstBudget, cleanStructure, compareTargets, type FirstBudget, type Structure, cleanCommentary, cleanParams, cleanTargets, targetsForDept, type Targets, EXPLAIN_RULE, lineToDate, cleanRegions, cleanSubmission, consolidate, DEFAULT_PARAMS, deptOf, exploreRows, filterRows, itemOf, monthKeys, packOf, readiness, sum, varianceRows,
   type CityDef, type ExploreEntry, type HrParams, type Pack, type SubmissionBody
 } from '@cf13/budget';
 import { Prisma } from '@prisma/client';
@@ -68,15 +68,15 @@ export class BudgetController {
       regions: (s?.regions as CityDef[] | undefined) ?? (pack.regions as CityDef[]),
       params: s ? cleanParams(s.params) : DEFAULT_PARAMS,
       // one JSON column holds both: the guide amounts (history) and, under `targets`, the business plan
-      guidance: this.guide(s?.guidance), targets: ((s?.guidance as any)?.targets as Targets | undefined) ?? null
+      guidance: this.guide(s?.guidance), targets: ((s?.guidance as any)?.targets as Targets | undefined) ?? null, structure: ((s?.guidance as any)?.structure as Structure | undefined) ?? null
     };
   }
   private guide(raw: unknown): Guidance | null {
-    const { targets: _t, ...g } = (raw ?? {}) as any;
+    const { targets: _t, structure: _s, ...g } = (raw ?? {}) as any;
     return g.items && Object.keys(g.items).length ? (g as Guidance) : null;
   }
-  private async storeGuide(tx: Tx, ctx: Ctx, s: Awaited<ReturnType<BudgetController['settings']>>, guidance: Guidance | null, targets: Targets | null) {
-    const value = (guidance || targets ? { ...(guidance ?? {}), ...(targets ? { targets } : {}) } : Prisma.DbNull) as any;
+  private async storeGuide(tx: Tx, ctx: Ctx, s: Awaited<ReturnType<BudgetController['settings']>>, guidance: Guidance | null, targets: Targets | null, structure: Structure | null = s.structure) {
+    const value = (guidance || targets || structure ? { ...(guidance ?? {}), ...(targets ? { targets } : {}), ...(structure ? { structure } : {}) } : Prisma.DbNull) as any;
     await tx.budgetSettings.upsert({ where: { tenantId: ctx.tenantId }, update: { guidance: value },
       create: { tenantId: ctx.tenantId, regions: s.regions as any, params: s.params as any, guidance: value, version: 1 } });
   }
@@ -113,7 +113,9 @@ export class BudgetController {
       return {
         ok: true, you: { role: ctx.role, department: ctx.department ?? null },
         pack: { id: s.pack.id, name: s.pack.name, departments, allDepartments: s.pack.departments.map((d) => ({ id: d.id, name: d.name })), items },
-        regions: s.regions, params: s.params, settingsVersion: s.version,
+        // a department head needs the list of branches, not how each one is staffed
+        regions: ctx.role === 'contributor' ? s.regions.map((r) => ({ ...r, ...(r.branches ? { branches: r.branches.map(({ ops: _ops, ...b }) => b) } : {}) })) : s.regions,
+        params: s.params, settingsVersion: s.version, structure: ctx.role === 'contributor' ? null : s.structure,
         // history is guidance only: each department sees its own items; approved department figures replace it
         guidance: s.guidance ? { ...s.guidance, items: Object.fromEntries(Object.entries(s.guidance.items).filter(([k]) => items.some((i) => i.id === k))) } : null,
         targets: s.targets && ctx.role === 'contributor' ? targetsForDept(s.pack, s.targets, ctx.department || '') : s.targets,
@@ -145,6 +147,62 @@ export class BudgetController {
       await this.storeGuide(tx, ctx, s, s.guidance, t.lines.length ? t : null);
       await this.audit(tx, ctx, 'budget_targets_saved', ctx.tenantId, { source: t.source, scenario: t.scenario, years: t.years, lines: t.lines.length });
       return { ok: true, lines: t.lines.length };
+    });
+  }
+
+  /**
+   * Loads a first budget prepared outside the app: adds the cities and branches it names, sets the targets and the
+   * structure, and writes a draft for each department. With `preview` nothing is saved. A department that already has
+   * lines is left alone unless the owner names it in `replace`; one that is submitted or approved is never touched.
+   */
+  @Post('cycles/:id/first-budget') @Roles('owner')
+  async firstBudget(@Context() ctx: Ctx, @Param('id') id: string, @Body() b: any) {
+    return this.db.inTenant(ctx.tenantId, async (tx) => {
+      const s = await this.settings(tx), c = await this.cycle(tx, id);
+      if (c.status !== 'open') throw new AppError('cycle_closed', 409);
+      let f: FirstBudget;
+      try { f = cleanFirstBudget(b?.file, { pack: s.pack, regions: s.regions, params: s.params, startMonth: c.startMonth, months: c.months }); } catch (e) { return asApp(e); }
+      const replace = new Set(Array.isArray(b?.replace) ? b.replace.map(String) : []);
+      const plan = [] as Array<{ department: string; lines: number; positions: number; now: string; nowLines: number; action: 'fill' | 'replace' | 'keep' | 'locked' }>;
+      const last = new Map<string, Awaited<ReturnType<BudgetController['latest']>>>();
+      for (const [dept, body] of Object.entries(f.departments)) {
+        const l = await this.latest(tx, id, dept), have = l?.body as unknown as SubmissionBody | undefined;
+        last.set(dept, l);
+        const nowLines = (have?.lines.length || 0) + (have?.positions.length || 0), locked = l?.status === 'submitted' || l?.status === 'approved';
+        plan.push({ department: dept, lines: body.lines.length, positions: body.positions.length, now: l?.status ?? 'not_started', nowLines, action: locked ? 'locked' : !nowLines ? 'fill' : replace.has(dept) ? 'replace' : 'keep' });
+      }
+      const mk = monthKeys(c.startMonth, c.months);
+      const t = compareTargets(f.targets, mk, consolidate(s.pack, mk, Object.entries(f.departments).map(([dept, body]) => ({ dept, body }))).byItem);
+      const sumOf = (k: string, y: number, w: 'target' | 'budget') => Math.round(t.rows.filter((r) => r.kind === k).reduce((n, r) => n + r.years[y][w], 0) * 100) / 100;
+      const years = t.years.map((year, y) => ({ year, revenue: sumOf('revenue', y, 'budget'), planRevenue: sumOf('revenue', y, 'target'), ebitda: t.ebitda[y].budget, planEbitda: t.ebitda[y].target, capex: sumOf('capex', y, 'budget'), planCapex: sumOf('capex', y, 'target') }));
+      const branches = f.regions.reduce((n, r) => n + (r.branches?.length || 0), 0) - s.regions.reduce((n, r) => n + (r.branches?.length || 0), 0);
+      const result = { ok: true, saved: b?.preview !== true, source: f.source, plan, years, newCities: f.regions.length - s.regions.length, newBranches: branches };
+      if (b?.preview === true) return result;
+      await tx.budgetSettings.upsert({ where: { tenantId: ctx.tenantId }, update: { regions: f.regions as any, version: { increment: 1 } }, create: { tenantId: ctx.tenantId, regions: f.regions as any, params: s.params as any, version: 1 } });
+      await this.storeGuide(tx, ctx, { ...s, regions: f.regions }, s.guidance, f.targets, f.structure);
+      for (const p of plan) {
+        if (p.action !== 'fill' && p.action !== 'replace') continue;
+        const body = f.departments[p.department], l = last.get(p.department);
+        const saved = l
+          ? await tx.budgetSubmission.update({ where: { id: l.id }, data: { body: body as any, status: 'draft', version: { increment: 1 } } })
+          : await tx.budgetSubmission.create({ data: { tenantId: ctx.tenantId, cycleId: id, department: p.department, body: body as any, createdBy: ctx.accountId } });
+        await this.audit(tx, ctx, 'budget_saved', saved.id, { cycle: id, department: p.department, revision: saved.revision, source: f.source, ...totals(s.pack, body) });
+      }
+      await this.audit(tx, ctx, 'budget_first_loaded', ctx.tenantId, { cycle: id, source: f.source, departments: plan.map((p) => p.department + ':' + p.action) });
+      return result;
+    });
+  }
+
+  /** The structure can also be corrected by hand, for example who reports to whom. */
+  @Put('structure') @Roles('owner')
+  async saveStructure(@Context() ctx: Ctx, @Body() b: any) {
+    return this.db.inTenant(ctx.tenantId, async (tx) => {
+      const s = await this.settings(tx);
+      let st: Structure;
+      try { st = cleanStructure(b); } catch (e) { return asApp(e); }
+      await this.storeGuide(tx, ctx, s, s.guidance, s.targets, st);
+      await this.audit(tx, ctx, 'budget_structure_saved', ctx.tenantId, { boxes: st.nodes.length });
+      return { ok: true };
     });
   }
 
@@ -410,7 +468,7 @@ export class BudgetController {
       const t = { ...DEFAULT_THEME, ...((brandRow?.theme as Partial<Theme> | null) || {}) };
       const input: ExportInput = {
         lang, company: lang === 'ar' && tenant.nameAr ? tenant.nameAr : tenant.name, companyOther: lang === 'ar' ? tenant.name : tenant.nameAr || '', cycle: c.name, months: keys, pack: s.pack, regions: s.regions,
-        entries: e.entries, rows, statuses: e.statuses, scope, single: e.only || null, by: me?.account.name || '', guidance: s.guidance, actuals, comments: await this.comments(tx, id, e.only || undefined),
+        entries: e.entries, rows, statuses: e.statuses, scope, single: e.only || null, by: me?.account.name || '', guidance: s.guidance, targets: ctx.role === 'contributor' ? null : s.targets, structure: ctx.role === 'contributor' ? null : s.structure, actuals, comments: await this.comments(tx, id, e.only || undefined),
         filters: [...(e.only ? [L(deptOf(s.pack, e.only)!.name)] : []), ...(region ? [city ? L(city.name) : lang === 'ar' ? 'الشركة كاملة' : 'Whole company'] : []), ...(branch ? [br ? L(br.name) : lang === 'ar' ? 'بدون فرع' : 'No branch given'] : [])],
         filtered: !!(region || branch), theme: t, logo: logo && info ? { data: logo, ...info } : null
       };

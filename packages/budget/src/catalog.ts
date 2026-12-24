@@ -220,6 +220,10 @@ const ITEMS: Item[] = [
 
   // ---- second pass 2026-11-23 ----
   // Procurement
+  I('pr_resale_cylinders', 'procurement', g.gas, t('Cylinders bought for resale', 'أسطوانات مشتراة للبيع'), 'cogs', true, 'P_SUPPLIERS', { unit: t('cylinders', 'أسطوانة') }),
+  I('sa_vending', 'sales', g.revenue, t('Vending machine sales', 'مبيعات مكائن البيع الذاتي'), 'revenue', true, 'R_TRANSFERS'),
+  I('sa_cages', 'sales', g.revenue, t('Cage and cylinder rental to restaurants', 'تأجير الأقفاص والأسطوانات للمطاعم'), 'revenue', true, 'R_CUSTOMERS'),
+  I('sa_projects', 'sales', g.revenue, t('Project supply contracts', 'عقود توريد المشاريع'), 'revenue', true, 'R_CUSTOMERS'),
   I('pr_appliances', 'procurement', g.gas, t('Gas heaters, stoves and appliances for resale', 'دفايات ومواقد وأجهزة الغاز للبيع'), 'cogs', true, 'P_SUPPLIERS'),
   I('pr_storage', 'procurement', g.gas, t('Third-party storage and handling', 'التخزين والمناولة لدى الغير'), 'cogs', true, 'P_SUPPLIERS'),
   I('pr_quality_tests', 'procurement', g.services, t('Gas quality and lab tests', 'فحوص جودة الغاز والمختبر'), 'opex', true, 'P_SUPPLIERS'),

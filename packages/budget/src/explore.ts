@@ -4,8 +4,9 @@
  */
 import type { Item, Kind, Pack, Txt } from './catalog';
 import type { Line, SubmissionBody } from './index';
+import type { BranchOps } from './structure';
 
-export interface Branch { id: string; name: Txt }
+export interface Branch { id: string; name: Txt; area?: Txt; ops?: BranchOps; planned?: boolean }
 export interface CityDef { id: string; name: Txt; branches?: Branch[] }
 
 /** The P&L line a budget line belongs to: end of service is non-cash but counts in EBITDA, depreciation does not. */
@@ -21,7 +22,7 @@ export const plOf = (it: Item): PlLine => (it.kind === 'noncash' ? (it.ebitda ? 
 export interface ExploreEntry { dept: string; status: string; revision: number; body: SubmissionBody }
 export interface ExploreRow {
   dept: string; status: string; revision: number; item: string; group: Txt; name: Txt; kind: Kind; pl: PlLine;
-  region: string; branch: string; desc: string; note: string; amounts: number[]; qty: number[] | null; price: number | null; people: boolean;
+  region: string; branch: string; point: string; desc: string; note: string; amounts: number[]; qty: number[] | null; price: number | null; people: boolean;
 }
 /** One row per budget line, nothing added up yet. */
 export function exploreRows(pack: Pack, entries: ExploreEntry[]): ExploreRow[] {
@@ -31,7 +32,7 @@ export function exploreRows(pack: Pack, entries: ExploreEntry[]): ExploreRow[] {
     if (!it) continue;
     out.push({
       dept: e.dept, status: e.status, revision: e.revision, item: it.id, group: it.group, name: it.name, kind: it.kind, pl: plOf(it),
-      region: l.region, branch: l.branch || '', desc: l.desc || '', note: l.note || '', amounts: l.amounts, qty: l.basis ? l.basis.qty : null, price: l.basis ? l.basis.price : null, people: !!l.posId
+      region: l.region, branch: l.branch || '', point: l.point || '', desc: l.desc || '', note: l.note || '', amounts: l.amounts, qty: l.basis ? l.basis.qty : null, price: l.basis ? l.basis.price : null, people: !!l.posId
     });
   }
   return out;
@@ -121,9 +122,9 @@ export function filterRows(rows: ExploreRow[], f: ExploreFilter): ExploreRow[] {
     && (!q || (r.name.en + ' ' + r.name.ar + ' ' + r.desc).toLowerCase().includes(q)));
 }
 
-export type Dim = 'dept' | 'region' | 'branch' | 'group' | 'item' | 'pl' | 'line';
+export type Dim = 'dept' | 'region' | 'branch' | 'point' | 'group' | 'item' | 'pl' | 'line';
 export interface Node { path: string; dim: Dim; id: string; row: ExploreRow; values: number[]; total: number; children: Node[]; lines: number }
-const idOf = (r: ExploreRow, d: Dim, i: number) => (d === 'group' ? r.group.en : d === 'line' ? String(i) : d === 'branch' ? r.branch || '-' : r[d]);
+const idOf = (r: ExploreRow, d: Dim, i: number) => (d === 'group' ? r.group.en : d === 'line' ? String(i) : d === 'branch' ? r.branch || '-' : d === 'point' ? r.point || '-' : r[d]);
 /** A tree of totals: for example city, then branch, then department, then item. */
 export function pivot(rows: ExploreRow[], dims: Dim[], measure: Measure, span: Span, monthKeys: string[]): { nodes: Node[]; total: number[] } {
   const weeks = span === 'week' ? weeksOf(monthKeys) : [];
@@ -138,6 +139,24 @@ export function pivot(rows: ExploreRow[], dims: Dim[], measure: Measure, span: S
     }).sort((a, b) => Math.abs(b.total) - Math.abs(a.total));
   };
   return { nodes: dims.length ? build(items, 0, '') : [], total: addRows(items.map((x) => x.v), n) };
+}
+/** Every branch as a small P&L: what it earns, what it costs to run, what is invested in it. Overheads kept centrally are not shared out. */
+export interface BranchPl { region: string; branch: string; revenue: number; store: number; cars: number; cogs: number; opex: number; people: number; capex: number; contribution: number }
+export function branchPl(rows: ExploreRow[], range?: [number, number]): BranchPl[] {
+  const by = new Map<string, Record<string, number>>();
+  for (const r of rows) {
+    const k = r.region + '|' + r.branch, a = by.get(k) || {};
+    const v = Math.round(addUp(range ? r.amounts.slice(range[0], range[1] + 1) : r.amounts) * 100), put = (x: string) => { a[x] = (a[x] || 0) + v; };
+    if (r.pl === 'revenue') { put('revenue'); if (r.point) put(r.point); }
+    else if (r.pl === 'cogs') put('cogs');
+    else if (r.pl === 'opex' || r.pl === 'eosb') { put('opex'); if (r.dept === 'hr') put('people'); }
+    else if (r.pl === 'capex') put('capex');
+    by.set(k, a);
+  }
+  return [...by].map(([k, a]) => {
+    const [region, branch] = k.split('|'), g = (x: string) => (a[x] || 0) / 100;
+    return { region, branch, revenue: g('revenue'), store: g('store'), cars: g('cars'), cogs: g('cogs'), opex: g('opex'), people: g('people'), capex: g('capex'), contribution: ((a.revenue || 0) - (a.cogs || 0) - (a.opex || 0)) / 100 };
+  }).sort((x, y) => y.revenue - x.revenue);
 }
 /** The figures at the top of every view. */
 export function exploreKpi(rows: ExploreRow[]) {

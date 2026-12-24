@@ -2,8 +2,8 @@
 // server calculated, so it reads correctly anywhere and recalculates in Excel. Weeks are the only calculated values
 // written as figures: they come from the months by days, and the Checks sheet proves they add back.
 import {
-  addRows, addUp, CAUSES, exploreKpi, favourable, PL_LINES, PL_NAMES, STUDY_FIELDS, toWeeks, weeksOf,
-  type CityDef, type ExploreEntry, type ExploreRow, type Pack, type PlLine, type Txt
+  addOps, addRows, addUp, areasOf, CAUSES, compareTargets, exploreKpi, OPS_NAMES, favourable, PL_LINES, PL_NAMES, STUDY_FIELDS, toWeeks, weeksOf,
+  type CityDef, type ExploreEntry, type ExploreRow, type Pack, type PlLine, type Structure, type Targets, type Txt
 } from '@cf13/budget';
 import { A, Book, col, q, range, type Chart, type Series, type Sheet, type Style } from './xlsx';
 
@@ -13,6 +13,7 @@ export interface ExportInput {
   scope: 'approved' | 'latest'; filters: string[]; filtered: boolean; single: string | null; by: string; guidance: { source: string; period: string; items: Record<string, number> } | null;
   actuals: { asOf: string; rows: Array<{ dept: string; item: string; region: string; kind: ExploreRow['kind']; budget: number; actual: number }> } | null;
   comments: Array<{ item: string; region: string; cause: string; explanation: string; action: string; status: string; reply: string | null }>;
+  targets?: Targets | null; structure?: Structure | null;
   theme: { brand: string; brandDeep: string; brandSoft: string; paper: string; ink: string; ink2: string; rule: string };
   logo: { data: Uint8Array; ext: 'png' | 'jpeg'; w: number; h: number } | null;
 }
@@ -25,7 +26,11 @@ export function budgetWorkbook(o: ExportInput): Uint8Array {
   const th = o.theme, n = o.months.length;
   const MON = ar ? ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'] : ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const mon = (k: string) => MON[+k.slice(5, 7) - 1] + ' ' + k.slice(2, 4), day = (d: string) => +d.slice(8, 10) + ' ' + MON[+d.slice(5, 7) - 1];
-  const ML = o.months.map(mon), nQ = Math.ceil(n / 3), QL = Array.from({ length: nQ }, (_, i) => T('Q', 'ر') + (i + 1));
+  const ML = o.months.map(mon), nQ = Math.ceil(n / 3), qStart = +o.months[0].slice(5, 7) % 3 === 1;
+  const QL = Array.from({ length: nQ }, (_, i) => { const k = o.months[i * 3]; return T('Q', 'ر') + (qStart ? Math.ceil(+k.slice(5, 7) / 3) + (n > 12 ? ' ' + k.slice(2, 4) : '') : i + 1); });
+  // calendar years of the round, each with its first and last month; a round inside one year has no year columns
+  const YR = [...new Set(o.months.map((k) => k.slice(0, 4)))].map((y) => { const at = o.months.flatMap((k, i) => (k.startsWith(y) ? [i] : [])); return { y, a: at[0], b: at[at.length - 1] }; });
+  const nY = YR.length > 1 ? YR.length : 0;
 
   // ---- names used as SUMIFS criteria: unique, and without characters Excel treats as wildcards or operators
   const safe = (s: string) => s.replace(/[*?~]/g, ' ').replace(/^[<>=\s]+/, '').replace(/\s+/g, ' ').trim().slice(0, 200) || '—';
@@ -38,6 +43,7 @@ export function budgetWorkbook(o: ExportInput): Uint8Array {
   const plN = uniq(PL_LINES.map((p) => [p, L(PL_NAMES[p])]));
   const D = (id: string) => deptN.get(id) || safe(id), C = (id: string) => cityN.get(id) || safe(id), I = (id: string) => itemN.get(id) || safe(id), P = (p: PlLine) => plN.get(p)!;
   const brKey = (r: ExploreRow) => (r.branch ? r.region + '/' + r.branch : '-'), B = (r: ExploreRow) => brN.get(brKey(r)) || safe(r.branch);
+  const PT = (p: string) => (p === 'store' ? T('Store', 'المتجر') : p === 'cars' ? T('Cars', 'السيارات') : '');
   const STAT: Record<string, string> = { approved: T('Approved', 'معتمدة'), submitted: T('Waiting for approval', 'بانتظار الاعتماد'), draft: T('Draft', 'مسودة'), returned: T('Returned', 'أعيدت'), not_started: T('Not started', 'لم تبدأ') };
   const statColor = (s: string) => (s === 'approved' ? GOOD : s === 'submitted' ? WARN : s === 'returned' ? BAD : th.ink2);
 
@@ -56,7 +62,7 @@ export function budgetWorkbook(o: ExportInput): Uint8Array {
   // ---- sheet names, in order
   const N = {
     cover: T('Cover', 'الغلاف'), dash: T('Dashboard', 'لوحة المؤشرات'), ex: T('Explorer', 'المستكشف'), pl: T('P&L by month', 'النتائج شهريًا'), dept: T('Departments', 'الإدارات'), city: T('Cities', 'المدن'),
-    br: T('Branches', 'الفروع'), brd: T('Branch detail', 'تفصيل الفروع'), wk: T('Weeks', 'الأسابيع'), item: T('Items', 'البنود'), ppl: T('People', 'الموظفون'), act: T('Budget vs actual', 'الميزانية والفعلي'),
+    br: T('Branches', 'الفروع'), brd: T('Branch detail', 'تفصيل الفروع'), wk: T('Weeks', 'الأسابيع'), item: T('Items', 'البنود'), ppl: T('People', 'الموظفون'), yr: T('Yearly summary', 'الملخص السنوي'), tg: T('Plan against budget', 'الخطة مقابل الميزانية'), bpl: T('Branch P&L', 'أرباح وخسائر الفروع'), org: T('Structure', 'الهيكل التشغيلي'), act: T('Budget vs actual', 'الميزانية والفعلي'),
     plan: T('Study and plan', 'الدراسة والخطة'), lines: T('Budget lines', 'سطور الميزانية'), chk: T('Checks', 'المطابقات'), data: T('Chart data', 'بيانات الرسوم')
   };
   const rows = o.rows, weeks = weeksOf(o.months), kpi = exploreKpi(rows);
@@ -83,14 +89,14 @@ export function budgetWorkbook(o: ExportInput): Uint8Array {
   const base = T('SAR, excluding VAT', 'بالريال وبدون ضريبة القيمة المضافة') + ' · ' + o.cycle;
 
   // ---- the line sheet: the one place figures are stored. Columns are fixed, so formulas can point at them.
-  const LC = { no: 1, dept: 2, stat: 3, pl: 4, group: 5, item: 6, city: 7, br: 8, desc: 9, qty: 10, price: 11, tot: 12, m: 13 }, L0 = 6, Ln = L0 + Math.max(1, rows.length) - 1;
+  const LC = { no: 1, dept: 2, stat: 3, pl: 4, group: 5, item: 6, city: 7, br: 8, pt: 9, desc: 10, qty: 11, price: 12, tot: 13, m: 14, y: 14 + o.months.length }, L0 = 6, Ln = L0 + Math.max(1, rows.length) - 1;
   const lr = (c: number) => `${q(N.lines)}!${range(L0, c, Ln, c)}`;
   const lit = (s: string) => '"' + s.replace(/"/g, '""') + '"';
-  type Crit = Partial<Record<'dept' | 'pl' | 'item' | 'city' | 'br', string>> & { not?: PlLine };
+  type Crit = Partial<Record<'dept' | 'pl' | 'item' | 'city' | 'br' | 'pt', string>> & { not?: PlLine };
   /** SUMIFS over the lines for one month (or the total column). */
   const si = (c: number, k: Crit) => {
     const parts: string[] = [];
-    for (const f of ['dept', 'pl', 'item', 'city', 'br'] as const) if (k[f]) parts.push(lr(LC[f]) + ',' + lit(k[f]!));
+    for (const f of ['dept', 'pl', 'item', 'city', 'br', 'pt'] as const) if (k[f]) parts.push(lr(LC[f]) + ',' + lit(k[f]!));
     if (k.not) parts.push(lr(LC.pl) + ',' + lit('<>' + P(k.not)));
     return parts.length ? `SUMIFS(${lr(c)},${parts.join(',')})` : `SUM(${lr(c)})`;
   };
@@ -98,8 +104,9 @@ export function budgetWorkbook(o: ExportInput): Uint8Array {
   /** One table of months: label, months, quarters, total and share. Returns the rows it used. */
   type Row = { label: string; crit?: Crit; f?: (c: string) => string; v: number[]; kind?: 'sub' | 'key' | 'plain' | 'pct'; level?: number };
   const table = (s: Sheet, r0: number, head: string, list: Row[], opt: { quarters?: boolean; share?: number; heat?: boolean } = {}) => {
-    const c0 = 2, cq = c0 + n, quarters = opt.quarters !== false && nQ > 1, ct = quarters ? cq + nQ : cq, cs = ct + 1;
+    const c0 = 2, cq = c0 + n, quarters = opt.quarters !== false && nQ > 1, cy = quarters ? cq + nQ : cq, ct = cy + nY, cs = ct + 1;
     s.set(r0, 1, head, S.headL); ML.forEach((x, i) => s.set(r0, c0 + i, x, S.head)); if (quarters) QL.forEach((x, i) => s.set(r0, cq + i, x, { ...S.head, fill: deep }));
+    for (let k = 0; k < nY; k++) s.set(r0, cy + k, YR[k].y, { ...S.head, fill: deep });
     s.set(r0, ct, T('Total', 'الإجمالي'), { ...S.head, fill: deep }); s.ht(r0, 22);
     if (opt.share !== undefined) s.set(r0, cs, T('Share', 'النسبة'), { ...S.head, fill: deep });
     list.forEach((x, i) => {
@@ -108,6 +115,7 @@ export function budgetWorkbook(o: ExportInput): Uint8Array {
       const pct = x.kind === 'pct';
       for (let m = 0; m < n; m++) s.set(r, c0 + m, x.v[m], st, x.f ? x.f(col(c0 + m)) : si(LC.m + m, x.crit!));
       if (quarters) for (let k = 0; k < nQ; k++) { const a = c0 + k * 3, b = Math.min(c0 + n - 1, a + 2), v = pct ? x.v[n + k] : addUp(x.v.slice(k * 3, k * 3 + 3)); s.set(r, cq + k, v, pct ? st : { ...st, fill: x.kind === 'plain' || !x.kind ? paper : st.fill }, x.f && (pct) ? x.f(col(cq + k)) : `SUM(${A(r, a)}:${A(r, b)})`); }
+      for (let k = 0; k < nY; k++) { const y = YR[k], v = pct ? x.v[n + nQ + k] : addUp(x.v.slice(y.a, y.b + 1)); s.set(r, cy + k, v, pct ? st : { ...st, b: true, fill: x.kind === 'plain' || !x.kind ? paper : st.fill }, pct ? x.f!(col(cy + k)) : `SUM(${A(r, c0 + y.a)}:${A(r, c0 + y.b)})`); }
       const tot = pct ? x.v[x.v.length - 1] : addUp(x.v.slice(0, n));
       s.set(r, ct, tot, pct ? st : { ...st, b: true }, pct ? x.f!(col(ct)) : `SUM(${A(r, c0)}:${A(r, c0 + n - 1)})`);
       if (opt.share !== undefined) s.set(r, cs, opt.share ? tot / opt.share : 0, S.pct, `IFERROR(${A(r, ct)}/${A(r0 + list.length, ct, true)},0)`);
@@ -117,7 +125,7 @@ export function budgetWorkbook(o: ExportInput): Uint8Array {
     s.w(1, 48); for (let c = c0; c <= ct; c++) s.w(c, 13); s.w(cs, 10);
     return { first: r0 + 1, last: r0 + list.length, ct, next: r0 + list.length + 3 };
   };
-  const wide = 2 + n + (nQ > 1 ? nQ : 0) + 1;
+  const wide = 2 + n + (nQ > 1 ? nQ : 0) + nY + 1;
 
   // ================================================================ cover
   const cov = bk.add(N.cover); cov.tab = deep; cov.landscape = false; cov.onePage = true; cov.zoom = 100;
@@ -249,7 +257,7 @@ export function budgetWorkbook(o: ExportInput): Uint8Array {
   // ================================================================ P&L
   const pl = page(N.pl, T('P&L by month', 'النتائج شهريًا'), base, wide), pr = (p: PlLine) => sumRows(rows.filter((r) => r.pl === p));
   const R: Record<string, number> = {}; const plRows: Row[] = []; const push = (id: string, r: Row) => { R[id] = 6 + plRows.length; plRows.push(r); };
-  const ratio = (num: number[], den: number[]) => { const q2 = Array.from({ length: nQ }, (_, k) => { const a = addUp(num.slice(k * 3, k * 3 + 3)), b = addUp(den.slice(k * 3, k * 3 + 3)); return b ? a / b : 0; }), tn = addUp(num), td = addUp(den); return [...num.map((x, i) => (den[i] ? x / den[i] : 0)), ...q2, td ? tn / td : 0]; };
+  const ratio = (num: number[], den: number[]) => { const q2 = Array.from({ length: nQ }, (_, k) => { const a = addUp(num.slice(k * 3, k * 3 + 3)), b = addUp(den.slice(k * 3, k * 3 + 3)); return b ? a / b : 0; }), tn = addUp(num), td = addUp(den); return [...num.map((x, i) => (den[i] ? x / den[i] : 0)), ...q2, ...YR.slice(0, nY).map((y) => { const b = addUp(den.slice(y.a, y.b + 1)); return b ? addUp(num.slice(y.a, y.b + 1)) / b : 0; }), td ? tn / td : 0]; };
   push('rev', { label: P('revenue'), crit: { pl: P('revenue') }, v: pr('revenue'), kind: 'sub' }); push('cogs', { label: P('cogs'), crit: { pl: P('cogs') }, v: pr('cogs') });
   const gpM = addRows([pr('revenue'), pr('cogs').map((x) => -x)], n);
   push('gp', { label: T('Gross profit', 'مجمل الربح'), kind: 'sub', v: gpM, f: (c) => `${c}${R.rev + 1}-${c}${R.cogs + 1}` }); if (hasRev) push('gpp', { label: T('Gross margin', 'هامش مجمل الربح'), kind: 'pct', v: ratio(gpM, revM), f: (c) => `IFERROR(${c}${R.gp + 1}/${c}${R.rev + 1},0)` });
@@ -262,6 +270,118 @@ export function budgetWorkbook(o: ExportInput): Uint8Array {
   pl.merge(pt.next, 1, pt.next, 10); pl.set(pt.next, 1, T('EBITDA counts end of service but not depreciation. Budgets hold no interest or tax below this line beyond the items entered under financing.', 'تشمل EBITDA نهاية الخدمة ولا تشمل الإهلاك.'), S.note); pl.ht(pt.next, 28);
   if (o.single || o.filtered) { pl.merge(pt.next + 1, 1, pt.next + 1, 10); pl.set(pt.next + 1, 1, T('This file holds only part of the company, so these subtotals are for that part, not the company result.', 'هذا الملف جزء من الشركة، فالمجاميع تخص هذا الجزء وليست نتيجة الشركة.'), { ...S.note, color: WARN, b: true }); }
   if (rows.length) pl.charts.push({ kind: 'column', title: T('EBITDA by month', 'EBITDA شهريًا'), legend: false, num: scale, at: [pt.next + 3, 1, pt.next + 20, 9], cats: { ref: `${q(N.pl)}!${range(5, 2, 5, 1 + n)}`, values: ML }, series: [ser('EBITDA', `${q(N.pl)}!${range(R.eb, 2, R.eb, 1 + n)}`, ebM, GOOD)] });
+
+  // ================================================================ the plan's yearly targets against this budget
+  const YC = nY ? YR.map((y, k) => ({ ...y, c: LC.y + k })) : [{ ...YR[0], c: LC.tot }], yv = (l: ExploreRow[], y: { a: number; b: number }) => addUp(l.map((r) => addUp(r.amounts.slice(y.a, y.b + 1))));
+  const byItemAll = [...new Set(rows.map((r) => r.item))].map((item) => ({ item, amounts: sumRows(rows.filter((r) => r.item === item)) }));
+  const cmp = o.targets && !o.filtered && !o.single ? compareTargets(o.targets, o.months, byItemAll) : null;
+  const tieOut: Array<[string, number, string, number, string]> = [];
+  if (cmp && cmp.years.length) {
+    const ys = YC.filter((y) => cmp.years.includes(y.y)), s = page(N.tg, T('Plan against budget', 'الخطة مقابل الميزانية'), o.targets!.source + (o.targets!.scenario ? ' · ' + o.targets!.scenario : ''), 2 + ys.length * 4, REC);
+    s.w(1, 46); s.w(2, 20); s.set(6, 1, T('Plan line', 'بند الخطة'), S.headL); s.set(6, 2, T('Type', 'النوع'), S.headL); s.set(5, 1, null, S.headL); s.set(5, 2, null, S.headL); s.ht(6, 22);
+    ys.forEach((y, k) => { const c = 3 + k * 4; s.merge(5, c, 5, c + 3, { ...S.head, fill: deep }); s.set(5, c, y.y, { ...S.head, fill: deep }); [T('Plan', 'الخطة'), T('Budget', 'الميزانية'), T('Difference', 'الفرق'), '%'].forEach((x, j) => { s.set(6, c + j, x, S.head); s.w(c + j, j === 3 ? 9 : 16); }); });
+    const KN: Record<string, string> = { revenue: P('revenue'), cogs: P('cogs'), opex: P('opex'), zakat: T('Zakat', 'الزكاة'), noncash: P('below'), capex: P('capex'), financing: P('financing') };
+    const put = (r: number, c: number, plan: number, bud: number, fp: string | undefined, fb: string, earns: boolean, st: Style) => {
+      const d = Math.round(addUp([bud, -plan])) || 0, off = Math.abs(d) > Math.max(1, Math.abs(plan) * 0.005), bad = off && (earns ? d < 0 : d > 0);
+      s.set(r, c, plan, st, fp); s.set(r, c + 1, bud, st, fb); s.set(r, c + 2, d, { ...st, color: bad ? BAD : off ? GOOD : ink }, `ROUND(${A(r, c + 1)}-${A(r, c)},0)`); s.set(r, c + 3, plan ? d / plan : 0, S.pct, `IFERROR(${A(r, c + 2)}/${A(r, c)},0)`);
+    };
+    cmp.rows.forEach((x, i) => {
+      const r = 7 + i, ids = o.targets!.lines.find((l) => l.id === x.id)!.items.filter((it) => byItemAll.some((b) => b.item === it)); s.set(r, 1, L(x.name), S.lab); s.set(r, 2, KN[x.kind], { ...S.lab, color: mut });
+      ys.forEach((y, k) => { const v = x.years.find((z) => z.year === y.y)!; put(r, 3 + k * 4, v.target, v.budget, undefined, ids.length ? ids.map((it) => si(y.c, { item: I(it) })).join('+') : '0', x.kind === 'revenue', S.num); });
+    });
+    const e = 7 + cmp.rows.length, sumK = (c: number, kinds: string[]) => { const at = cmp.rows.flatMap((x, i) => (kinds.includes(x.kind) ? [A(7 + i, c)] : [])); return at.length ? at.join('+') : '0'; };
+    ([[T('Revenue', 'الإيرادات'), ['revenue'], [], true], [T('EBITDA (before zakat)', 'EBITDA (قبل الزكاة)'), ['revenue'], ['cogs', 'opex'], true], [T('Capital spending', 'النفقات الرأسمالية'), ['capex'], [], false]] as Array<[string, string[], string[], boolean]>).forEach(([t, plus, minus, earns], i) => {
+      const r = e + 1 + i, val = (k: number, w: 'target' | 'budget') => addUp(cmp.rows.map((x) => (plus.includes(x.kind) ? 1 : minus.includes(x.kind) ? -1 : 0) * x.years[cmp.years.indexOf(ys[k].y)][w]));
+      s.set(r, 1, t, S.keyL); s.set(r, 2, null, S.key); const f = (c: number) => `(${sumK(c, plus)})` + (minus.length ? `-(${sumK(c, minus)})` : '');
+      ys.forEach((y, k) => { const c = 3 + k * 4; put(r, c, val(k, 'target'), val(k, 'budget'), f(c), f(c + 1), earns, S.key); });
+      if (i === 0) ys.forEach((y, k) => tieOut.push([T('Revenue in "Plan against budget" equals the lines, ', 'إيرادات «الخطة مقابل الميزانية» = السطور، ') + y.y, val(k, 'budget'), `${q(N.tg)}!${A(r, 4 + k * 4, true)}`, yv(rows.filter((x) => x.pl === 'revenue' && o.targets!.lines.some((l) => l.items.includes(x.item))), y), '(' + (o.targets!.lines.flatMap((l) => l.items).filter((it) => rows.some((x) => x.item === it && x.pl === 'revenue')).map((it) => si(y.c, { item: I(it) })).join('+') || '0') + ')']));
+    });
+    if (o.targets!.note) { s.merge(e + 5, 1, e + 5, 8); s.set(e + 5, 1, o.targets!.note, S.note); s.ht(e + 5, 44); }
+    if (cmp.outside.length) { s.merge(e + 6, 1, e + 6, 8); s.set(e + 6, 1, T('In the budget but not in the plan: ', 'في الميزانية وليست في الخطة: ') + cmp.outside.map(I).join(T(', ', '، ')), { ...S.note, color: WARN }); s.ht(e + 6, 30); }
+    s.freeze = [7, 3]; s.titleRows = [6, 7];
+  }
+
+  // ================================================================ year by year, with growth
+  if (nY) {
+    const lastC = 1 + nY * 2, s = page(N.yr, T('Yearly summary', 'الملخص السنوي'), base, lastC, REC); s.onePage = true; s.landscape = false; s.w(1, 48); for (let c = 2; c <= lastC; c++) s.w(c, 16);
+    type YRow = { label: string; v: number[]; f: (k: number, c: string) => string; kind?: 'sub' | 'key' | 'pct' };
+    const yt = (r0: number, title: string, list: YRow[]) => {
+      s.set(r0, 1, title, S.headL); YR.forEach((y, k) => s.set(r0, 2 + k, y.y, { ...S.head, fill: deep })); for (let k = 1; k < nY; k++) s.set(r0, 1 + nY + k, T('Growth ', 'النمو ') + YR[k].y, S.head); s.set(r0, lastC, T('Total', 'الإجمالي'), { ...S.head, fill: deep }); s.ht(r0, 24);
+      list.forEach((x, i) => { const r = r0 + 1 + i, st = x.kind === 'key' ? S.key : x.kind === 'sub' ? S.numB : x.kind === 'pct' ? S.pct : S.num, ls = x.kind === 'key' ? S.keyL : x.kind === 'sub' ? S.labB : S.lab; s.set(r, 1, x.label, ls);
+        YR.forEach((_, k) => s.set(r, 2 + k, x.v[k], st, x.f(k, col(2 + k)))); for (let k = 1; k < nY; k++) s.set(r, 1 + nY + k, x.kind === 'pct' || !x.v[k - 1] ? null : (x.v[k] - x.v[k - 1]) / Math.abs(x.v[k - 1]), S.pct, x.kind === 'pct' || !x.v[k - 1] ? undefined : `IFERROR((${A(r, 2 + k)}-${A(r, 1 + k)})/ABS(${A(r, 1 + k)}),0)`);
+        if (x.kind !== 'pct') s.set(r, lastC, addUp(x.v), { ...st, b: true }, `SUM(${A(r, 2)}:${A(r, 1 + nY)})`); else s.set(r, lastC, null, st); });
+      return r0 + list.length + 3;
+    };
+    const row = (label: string, crit: Crit, get: (r: ExploreRow) => boolean, kind?: YRow['kind']): YRow => ({ label, kind, v: YR.map((y) => yv(rows.filter(get), y)), f: (k) => si(LC.y + k, crit) });
+    const is = (p: PlLine) => row(P(p), { pl: P(p) }, (r) => r.pl === p, p === 'revenue' ? 'sub' : undefined), g = (a: YRow, ...b: YRow[]) => YR.map((_, k) => addUp([a.v[k], ...b.map((x) => -x.v[k])]));
+    const rv = is('revenue'), cg = is('cogs'), ox = is('opex'), es = is('eosb'), be = is('below'), cx = is('capex'), fi = is('financing'), at = (i: number) => 7 + i;   // Excel row of the i-th line of the first table
+    const gpv = g(rv, cg), ebv = YR.map((_, k) => addUp([gpv[k], -ox.v[k], -es.v[k]])), pc = (a: number[]) => YR.map((_, k) => (rv.v[k] ? a[k] / rv.v[k] : 0));
+    let y0 = yt(5, T('Result by year', 'النتائج السنوية'), [rv, cg, { label: T('Gross profit', 'مجمل الربح'), kind: 'sub', v: gpv, f: (_, c) => `${c}${at(0)}-${c}${at(1)}` }, { label: T('Gross margin', 'هامش مجمل الربح'), kind: 'pct', v: pc(gpv), f: (_, c) => `IFERROR(${c}${at(2)}/${c}${at(0)},0)` }, ox, es,
+      { label: 'EBITDA', kind: 'key', v: ebv, f: (_, c) => `${c}${at(2)}-${c}${at(4)}-${c}${at(5)}` }, { label: T('EBITDA margin', 'هامش EBITDA'), kind: 'pct', v: pc(ebv), f: (_, c) => `IFERROR(${c}${at(6)}/${c}${at(0)},0)` }, be, cx, fi]);
+    const chartAt = y0;
+    if (rows.length) { s.charts.push({ kind: 'column', title: T('Revenue and EBITDA by year', 'الإيرادات و EBITDA سنويًا'), labels: true, num: scale, at: [y0, 1, y0 + 17, lastC], cats: { ref: `${q(N.yr)}!${range(5, 2, 5, 1 + nY)}`, values: YR.map((y) => y.y) }, series: [ser(T('Revenue', 'الإيرادات'), `${q(N.yr)}!${range(6, 2, 6, 1 + nY)}`, rv.v, REC), ser('EBITDA', `${q(N.yr)}!${range(12, 2, 12, 1 + nY)}`, ebv, GOOD)] }); y0 = chartAt + 19; }
+    const big = (l: YRow[]) => l.filter((x) => x.v.some((v) => v)).sort((a, b) => b.v[0] - a.v[0]);
+    y0 = yt(y0, T('Revenue by stream', 'الإيرادات حسب المصدر'), big([...new Set(revRows.map((r) => r.item))].map((i) => row(I(i), { item: I(i), pl: P('revenue') }, (r) => r.item === i && r.pl === 'revenue'))));
+    if (revRows.some((r) => r.point)) y0 = yt(y0, T('Revenue by sales point', 'الإيرادات حسب نقطة البيع'), (['store', 'cars'] as const).map((p) => row(PT(p), { pt: PT(p), pl: P('revenue') }, (r) => r.point === p && r.pl === 'revenue')));
+    y0 = yt(y0, T('Revenue by city', 'الإيرادات حسب المدينة'), big(cityIds.map((c) => row(C(c), { city: C(c), pl: P('revenue') }, (r) => r.region === c && r.pl === 'revenue'))));
+    y0 = yt(y0, T('Spending by department', 'الإنفاق حسب الإدارة'), big(deptIds.map((d) => row(D(d), { dept: D(d), not: 'revenue' }, (r) => r.dept === d && r.pl !== 'revenue'))));
+    yt(y0, T('Capital spending by item', 'النفقات الرأسمالية حسب البند'), big([...new Set(rows.filter((r) => r.pl === 'capex').map((r) => r.item))].map((i) => row(I(i), { item: I(i), pl: P('capex') }, (r) => r.item === i))));
+    s.freeze = [4, 2];
+  }
+
+  // ================================================================ every branch as a small P&L
+  const brDef = (k: string) => { const [c, b] = k.split('/'); return o.regions.find((x) => x.id === c)?.branches?.find((x) => x.id === b); };
+  const brKeys = [...new Set(rows.filter((r) => r.branch).map(brKey))].map((k) => ({ k, l: rows.filter((r) => r.branch && brKey(r) === k) })).sort((a, b) => yv(b.l.filter((r) => r.pl === 'revenue'), YC[0]) - yv(a.l.filter((r) => r.pl === 'revenue'), YC[0]));
+  if (brKeys.length) {
+    const hasHr = !!deptIds.includes('hr'), hasRent = rows.some((r) => r.item === 'op_rent'), hasPt = rows.some((r) => r.point), s = page(N.bpl, T('Branch P&L', 'أرباح وخسائر الفروع'), base + ' · ' + T('Head office costs, heavy trucks and the balancing line are not shared out to branches.', 'تكاليف المركز الرئيسي والشاحنات وسطر الموازنة غير موزعة على الفروع.'), 18, GOOD);
+    const H = [T('Branch', 'الفرع'), T('Area', 'المنطقة'), T('Store sales', 'مبيعات المتجر'), T('Car sales', 'مبيعات السيارات'), T('Other sales', 'مبيعات أخرى'), P('revenue'), P('cogs'), T('Gross profit', 'مجمل الربح'), T('People', 'الموظفون'), T('Rent', 'الإيجار'), T('Other running costs', 'مصاريف تشغيل أخرى'), T('Branch profit', 'ربح الفرع'), T('Margin', 'الهامش'), P('capex'), T('Profit after capex', 'الربح بعد الرأسمالية'), T('Cars', 'السيارات'), T('Staff', 'الموظفون (عدد)'), T('Car sales per car', 'مبيعات السيارة الواحدة')];
+    H.forEach((_, i) => s.w(1 + i, i === 0 ? 46 : i === 1 ? 20 : i === 12 ? 9 : i === 15 || i === 16 ? 10 : 14.5));
+    let r0 = 5;
+    YC.forEach((y) => {
+      s.merge(r0, 1, r0, 6, S.sec); s.set(r0, 1, nY ? y.y : T('Whole period', 'الفترة كاملة'), S.sec); const h = r0 + 1; H.forEach((x, i) => s.set(h, 1 + i, x, i < 2 ? S.headL : { ...S.head, fill: [5, 7, 11].includes(i) ? deep : brand })); s.ht(h, 34);
+      brKeys.forEach(({ k, l }, i) => {
+        const r = h + 1 + i, nm = brN.get(k) || safe(k), d = brDef(k), v = (f: (x: ExploreRow) => boolean) => yv(l.filter(f), y), op = d?.ops, c0 = { br: nm };
+        const st = v((x) => x.pl === 'revenue' && x.point === 'store'), ca = v((x) => x.pl === 'revenue' && x.point === 'cars'), re = v((x) => x.pl === 'revenue'), co = v((x) => x.pl === 'cogs'), run = (x: ExploreRow) => x.pl === 'opex' || x.pl === 'eosb', pe = hasHr ? v((x) => run(x) && x.dept === 'hr') : 0, rt = v((x) => x.item === 'op_rent'), al = v(run), cx = v((x) => x.pl === 'capex');
+        s.set(r, 1, nm + (d?.planned ? T(' (planned)', ' (مخطط)') : ''), S.lab); s.set(r, 2, d?.area ? L(d.area) : '', { ...S.lab, color: mut });
+        s.set(r, 3, st, S.num, hasPt ? si(y.c, { ...c0, pl: P('revenue'), pt: PT('store') }) : undefined); s.set(r, 4, ca, S.num, hasPt ? si(y.c, { ...c0, pl: P('revenue'), pt: PT('cars') }) : undefined); s.set(r, 5, addUp([re, -st, -ca]), S.num, `${A(r, 6)}-${A(r, 3)}-${A(r, 4)}`);
+        s.set(r, 6, re, { ...S.num, b: true, fill: paper }, si(y.c, { ...c0, pl: P('revenue') })); s.set(r, 7, co, S.num, si(y.c, { ...c0, pl: P('cogs') })); s.set(r, 8, addUp([re, -co]), { ...S.num, b: true, fill: paper }, `${A(r, 6)}-${A(r, 7)}`);
+        s.set(r, 9, pe, S.num, hasHr ? `${si(y.c, { ...c0, dept: D('hr'), pl: P('opex') })}+${si(y.c, { ...c0, dept: D('hr'), pl: P('eosb') })}` : undefined); s.set(r, 10, rt, S.num, hasRent ? si(y.c, { ...c0, item: I('op_rent') }) : undefined);
+        s.set(r, 11, addUp([al, -pe, -rt]), S.num, `${si(y.c, { ...c0, pl: P('opex') })}+${si(y.c, { ...c0, pl: P('eosb') })}-${A(r, 9)}-${A(r, 10)}`); const pf = addUp([re, -co, -al]);
+        s.set(r, 12, pf, { ...S.num, b: true, fill: paper, color: pf < 0 ? BAD : GOOD }, `${A(r, 8)}-${A(r, 9)}-${A(r, 10)}-${A(r, 11)}`); s.set(r, 13, re ? pf / re : 0, S.pct, `IFERROR(${A(r, 12)}/${A(r, 6)},0)`); s.set(r, 14, cx, S.num, si(y.c, { ...c0, pl: P('capex') })); s.set(r, 15, addUp([pf, -cx]), S.num, `${A(r, 12)}-${A(r, 14)}`);
+        s.set(r, 16, op?.cars ?? null, S.num); s.set(r, 17, op ? (op.own || 0) + (op.outsourced || 0) || null : null, S.num); s.set(r, 18, op?.cars ? ca / op.cars : null, S.num, op?.cars ? `IFERROR(${A(r, 4)}/${A(r, 16)},0)` : undefined);
+      });
+      const a = h + 1, b = h + brKeys.length, t = b + 1; s.fill(t, 1, t, 18, S.key); s.set(t, 1, T('All branches', 'كل الفروع'), S.keyL);
+      for (const c of [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17]) { let sum = 0; for (let i = a; i <= b; i++) { const cell = s.get(i, c); sum = addUp([sum, typeof cell === 'number' ? cell : 0]); } s.set(t, c, sum, S.key, `SUM(${A(a, c)}:${A(b, c)})`); }
+      const rt = s.get(t, 6) as number, pt2 = s.get(t, 12) as number; s.set(t, 13, rt ? pt2 / rt : 0, { ...S.key, num: PCT }, `IFERROR(${A(t, 12)}/${A(t, 6)},0)`);
+      s.bars(range(a, 6, b, 6), 'BBD7EC'); s.heat(range(a, 13, b, 13), 'F3D9CC', 'CFE6D6');
+      tieOut.push([T('Branch P&L revenue equals the lines given to a branch', 'إيرادات أرباح وخسائر الفروع = سطور الفروع') + (nY ? ', ' + y.y : ''), rt, `${q(N.bpl)}!${A(t, 6, true)}`, yv(rows.filter((x) => x.branch && x.pl === 'revenue'), y), `${si(y.c, { pl: P('revenue') })}-${si(y.c, { pl: P('revenue'), br: NOBR })}`]);
+      r0 = t + 3;
+    });
+    s.freeze = [4, 2];
+  }
+
+  // ================================================================ who runs the company: from the CEO to the store and the cars
+  const areas = areasOf(o.regions).filter((g) => g.branches.some((b) => b.ops || b.planned));
+  if (!o.single && !o.filtered && ((o.structure && o.structure.nodes.length) || areas.length)) {
+    const s = page(N.org, T('Structure', 'الهيكل التشغيلي'), T('From the CEO to the branch, its store and its cars. Headcount only, no names and no pay.', 'من الرئيس التنفيذي إلى الفرع ومتجره وسياراته. أعداد فقط بلا أسماء ولا رواتب.'), 13); let r = 5;
+    if (o.structure) {
+      [T('Position', 'المنصب'), T('Our sponsorship', 'على كفالتنا'), T('Outsourced', 'عمالة خارجية'), T('Total', 'الإجمالي')].forEach((x, i) => s.set(r, 1 + i, x, i ? S.head : S.headL)); s.ht(r, 30); r++; const a = r;
+      const walk = (p: string, lv: number) => { for (const x of o.structure!.nodes.filter((y) => y.parent === p)) { s.set(r, 1, L(x.title), { ...S.lab, b: lv < 2, indent: 1 + lv * 3 }); s.set(r, 2, x.own, S.num); s.set(r, 3, x.outsourced, S.num); s.set(r, 4, x.own + x.outsourced, { ...S.num, b: true }, `${A(r, 2)}+${A(r, 3)}`); r++; walk(x.id, lv + 1); } };
+      walk('', 0); s.set(r, 1, T('Everyone', 'الجميع'), S.keyL); for (let c = 2; c <= 4; c++) s.set(r, c, o.structure.nodes.reduce((t, x) => t + (c === 2 ? x.own : c === 3 ? x.outsourced : x.own + x.outsourced), 0), S.key, `SUM(${A(a, c)}:${A(r - 1, c)})`); r += 2;
+      const nt = [o.structure.source, o.structure.note].filter(Boolean).join('. '); if (nt) { s.merge(r, 1, r, 10); s.set(r, 1, nt, S.note); s.ht(r, 30); r += 2; }
+    }
+    if (areas.length) {
+      const keys = ['stores', 'cars', 'storePos', 'carPos', 'managers', 'drivers', 'workers', 'own', 'outsourced', 'unitsDay', 'carUnitsDay'] as const;
+      [T('City, area, branch', 'المدينة والمنطقة والفرع'), ...keys.map((k) => L(OPS_NAMES[k])), T('Status', 'الحالة')].forEach((x, i) => s.set(r, 1 + i, x, i ? S.head : S.headL)); s.ht(r, 46); r++; const subs: number[] = [];
+      for (const g of areas) {
+        const top = r, sumO = addOps(g.branches.map((b) => b.ops)); subs.push(top); r++;
+        for (const b of g.branches) { s.set(r, 1, L(b.name), { ...S.lab, indent: 3 }); s.outline.set(r, 1); keys.forEach((k, i) => s.set(r, 2 + i, b.ops?.[k] ?? null, S.num)); s.set(r, 13, b.planned ? T('Planned', 'مخطط') : T('Open', 'مفتوح'), { ...S.lab, color: b.planned ? WARN : GOOD }); r++; }
+        s.set(top, 1, L(g.city) + (L(g.area) !== L(g.city) ? ' · ' + L(g.area) : '') + ` (${g.branches.length})`, S.labB); keys.forEach((k, i) => s.set(top, 2 + i, sumO[k], S.numB, `SUM(${A(top + 1, 2 + i)}:${A(r - 1, 2 + i)})`)); s.set(top, 13, null, S.numB);
+      }
+      const all = addOps(areas.flatMap((g) => g.branches.map((b) => b.ops))); s.set(r, 1, T('All branches', 'كل الفروع'), S.keyL); keys.forEach((k, i) => s.set(r, 2 + i, all[k], S.key, subs.map((x) => A(x, 2 + i)).join('+'))); s.set(r, 13, null, S.key);
+    }
+    s.w(1, 50); for (let c = 2; c <= 13; c++) s.w(c, 13); s.freeze = [4, 2];
+  }
 
   // ================================================================ departments, cities, branches
   const totalRow = (label: string, l: ExploreRow[], crit: Crit): Row => ({ label, kind: 'key', crit, v: sumRows(l) });
@@ -350,12 +470,35 @@ export function budgetWorkbook(o: ExportInput): Uint8Array {
 
   // ================================================================ people
   if (people.length) {
-    const s = page(N.ppl, T('People', 'الموظفون'), base + ' · ' + T('Cost includes salary, GOSI, end of service and, for non-Saudis, levy and iqama.', 'تشمل التكلفة الراتب والتأمينات ونهاية الخدمة، ولغير السعوديين المقابل المالي والإقامة.'), 13);
-    const h = [T('Role', 'الوظيفة'), T('Works in', 'تعمل في'), T('City', 'المدينة'), T('Branch', 'الفرع'), T('Nationality', 'الجنسية'), T('Headcount', 'العدد'), T('Basic', 'الأساسي'), T('Housing', 'السكن'), T('Transport', 'النقل'), T('Other', 'أخرى'), T('From – to', 'من – إلى'), T('Cost, whole period', 'التكلفة للفترة'), T('Share', 'النسبة')];
-    h.forEach((x, i) => { s.set(5, 1 + i, x, i < 5 ? S.headL : S.head); s.w(1 + i, [30, 22, 16, 24, 13, 11, 11, 11, 11, 11, 18, 18, 10][i]); }); s.ht(5, 32);
+    // one row per position: the monthly pay, then what the company adds, for the first month the position runs
+    const parts: Array<[string, string[]]> = [[T('Pay', 'الراتب'), ['hr_salaries']], [T('Outsourced service', 'خدمة خارجية'), ['hr_outsourced']], [T('GOSI', 'التأمينات'), ['hr_gosi']], [T('End of service', 'نهاية الخدمة'), ['hr_eosb']], [T('Levy and iqama', 'المقابل المالي والإقامة'), ['hr_levy', 'hr_iqama']], [T('Medical and tickets', 'التأمين الطبي والتذاكر'), ['hr_medical', 'hr_tickets']]];
+    const linesOf = new Map<string, Array<{ item: string; amounts: number[] }>>(); for (const e of o.entries) for (const l of e.body.lines) if (l.posId) linesOf.set(e.dept + '/' + l.posId, [...(linesOf.get(e.dept + '/' + l.posId) || []), l]);
+    const yrs = nY ? YR : [{ y: T('Whole period', 'الفترة كاملة'), a: 0, b: n - 1 }], c1 = 8, cm = c1 + parts.length, cyr = cm + 1, last = cyr + yrs.length;
+    const s = page(N.ppl, T('People', 'الموظفون'), base + ' · ' + T('One row per position. Monthly cost first, then the cost by year. Outsourced staff cost their service only; staff on our sponsorship add what the company pays for them.', 'سطر لكل وظيفة. التكلفة الشهرية ثم السنوية. العمالة الخارجية تكلفتها الخدمة فقط، ومن على كفالتنا يضاف ما تتحمله الشركة عنهم.'), last);
+    const h = [T('Role', 'الوظيفة'), T('Works in', 'تعمل في'), T('City', 'المدينة'), T('Branch', 'الفرع'), T('Nationality', 'الجنسية'), T('Employment', 'نوع التوظيف'), T('Headcount', 'العدد'), ...parts.map((x) => x[0]), T('Total a month', 'الإجمالي شهريًا'), ...yrs.map((y) => y.y), T('Share', 'النسبة')];
+    h.forEach((x, i) => { s.set(5, 1 + i, x, i < 6 ? S.headL : { ...S.head, fill: i >= cm - 1 ? deep : brand }); s.w(1 + i, i < 6 ? [38, 22, 14, 26, 13, 22][i] : i === last - 1 ? 9 : 13); }); s.ht(5, 34);
+    const empl = (p: { outsourced?: boolean; paysOwnFees?: boolean }) => (p.outsourced ? T('Outsourced', 'عمالة خارجية') : p.paysOwnFees ? T('Our sponsorship, pays own fees', 'على كفالتنا ويتحمل رسومه') : T('Our sponsorship', 'على كفالتنا'));
     const tp = addUp(people.map((x) => addUp(x.cost)));
-    people.forEach(({ p, cost }, i) => { const r = 6 + i; [p.title, D(p.forDept), C(p.region), p.branch ? brN.get(p.region + '/' + p.branch) || p.branch : '–', p.saudi ? T('Saudi', 'سعودي') : T('Non-Saudi', 'غير سعودي')].forEach((x, j) => s.set(r, 1 + j, x, S.lab)); [p.headcount, p.basic, p.housing, p.transport, p.other].forEach((x, j) => s.set(r, 6 + j, x, S.num)); s.set(r, 11, `${ML[p.from]} – ${ML[p.to]}`, { ...S.lab, h: 'center' }); s.set(r, 12, addUp(cost), { ...S.num, b: true }); s.set(r, 13, tp ? addUp(cost) / tp : 0, S.pct, `IFERROR(${A(r, 12)}/${A(6 + people.length, 12, true)},0)`); });
-    const r = 6 + people.length; s.fill(r, 1, r, 13, S.key); s.set(r, 1, T('Total', 'الإجمالي'), S.keyL); s.set(r, 6, people.reduce((t, x) => t + x.p.headcount, 0), S.key, `SUM(${A(6, 6)}:${A(r - 1, 6)})`); s.set(r, 12, tp, S.key, `SUM(${A(6, 12)}:${A(r - 1, 12)})`); s.bars(range(6, 12, r - 1, 12), 'C9BFA6'); s.freeze = [6, 2]; s.titleRows = [6, 6];
+    people.forEach(({ p, e, cost }, i) => {
+      const r = 6 + i, mine = linesOf.get(e.dept + '/' + p.id) || [];
+      [p.title, D(p.forDept), C(p.region), p.branch ? brN.get(p.region + '/' + p.branch) || p.branch : '–', p.saudi ? T('Saudi', 'سعودي') : T('Non-Saudi', 'غير سعودي'), empl(p)].forEach((x, j) => s.set(r, 1 + j, x, S.lab)); s.set(r, 7, p.headcount, S.num);
+      const pv = parts.map(([, ids]) => addUp(mine.filter((l) => ids.includes(l.item)).map((l) => l.amounts[p.from] || 0)));
+      pv.forEach((v, j) => s.set(r, c1 + j, v, S.num)); s.set(r, cm, addUp(pv), { ...S.num, b: true, fill: paper }, `SUM(${A(r, c1)}:${A(r, cm - 1)})`);
+      yrs.forEach((y, k) => s.set(r, cyr + k, addUp(cost.slice(y.a, y.b + 1)), { ...S.num, b: true }));
+      s.set(r, last, tp ? addUp(cost) / tp : 0, S.pct, `IFERROR(SUM(${A(r, cyr)}:${A(r, last - 1)})/SUM(${A(6 + people.length, cyr, true)}:${A(6 + people.length, last - 1, true)}),0)`);
+    });
+    const r = 6 + people.length; s.fill(r, 1, r, last, S.key); s.set(r, 1, T('Total', 'الإجمالي'), S.keyL);
+    const colV = (f: (x: (typeof people)[number]) => number) => addUp(people.map(f));
+    s.set(r, 7, people.reduce((t, x) => t + x.p.headcount, 0), S.key, `SUM(${A(6, 7)}:${A(r - 1, 7)})`);
+    parts.forEach(([, ids], j) => s.set(r, c1 + j, colV(({ p, e }) => addUp((linesOf.get(e.dept + '/' + p.id) || []).filter((l) => ids.includes(l.item)).map((l) => l.amounts[p.from] || 0))), S.key, `SUM(${A(6, c1 + j)}:${A(r - 1, c1 + j)})`));
+    s.set(r, cm, colV(({ p, e }) => addUp((linesOf.get(e.dept + '/' + p.id) || []).filter((l) => parts.some((q2) => q2[1].includes(l.item))).map((l) => l.amounts[p.from] || 0))), S.key, `SUM(${A(6, cm)}:${A(r - 1, cm)})`);
+    yrs.forEach((y, k) => s.set(r, cyr + k, colV((x) => addUp(x.cost.slice(y.a, y.b + 1))), S.key, `SUM(${A(6, cyr + k)}:${A(r - 1, cyr + k)})`));
+    s.bars(range(6, cyr, r - 1, cyr), 'C9BFA6'); s.freeze = [6, 2]; s.titleRows = [6, 6]; s.filter = `${A(5, 1)}:${A(r - 1, last)}`;
+    // the same staff by employment type
+    const t0 = r + 3, types = [...new Set(people.map((x) => empl(x.p)))]; s.merge(t0, 1, t0, 4, S.sec); s.set(t0, 1, T('By employment type', 'حسب نوع التوظيف'), S.sec);
+    [T('Employment', 'نوع التوظيف'), T('Headcount', 'العدد'), T('Total a month', 'الإجمالي شهريًا'), ...yrs.map((y) => y.y)].forEach((x, i) => s.set(t0 + 1, 1 + i, x, i ? S.head : S.headL));
+    types.forEach((t, i) => { const y0 = t0 + 2 + i, crit = `${A(6, 6, true)}:${A(r - 1, 6, true)},${A(y0, 1)}`, l = people.filter((x) => empl(x.p) === t), f = (c: number) => `SUMIFS(${A(6, c, true)}:${A(r - 1, c, true)},${crit})`; s.set(y0, 1, t, S.lab); s.set(y0, 2, l.reduce((v, x) => v + x.p.headcount, 0), S.num, f(7));
+      s.set(y0, 3, addUp(l.map(({ p, e }) => addUp((linesOf.get(e.dept + '/' + p.id) || []).filter((z) => parts.some((q2) => q2[1].includes(z.item))).map((z) => z.amounts[p.from] || 0)))), S.num, f(cm)); yrs.forEach((y, k) => s.set(y0, 4 + k, addUp(l.map((x) => addUp(x.cost.slice(y.a, y.b + 1)))), S.num, f(cyr + k))); });
   }
 
   // ================================================================ budget vs actual, with the explanations
@@ -387,14 +530,15 @@ export function budgetWorkbook(o: ExportInput): Uint8Array {
   }
 
   // ================================================================ every line
-  const ln = page(N.lines, T('Budget lines', 'سطور الميزانية'), base + ' · ' + T('Every line as entered. All other sheets read from here.', 'كل سطر كما أُدخل. وكل الصفحات الأخرى تقرأ من هنا.'), LC.m + n - 1, WARN);
-  ([[LC.no, '#', 6], [LC.dept, T('Department', 'الإدارة'), 22], [LC.stat, T('Status', 'الحالة'), 18], [LC.pl, T('Type', 'النوع'), 22], [LC.group, T('Group', 'المجموعة'), 22], [LC.item, T('Item', 'البند'), 38], [LC.city, T('City', 'المدينة'), 18], [LC.br, T('Branch', 'الفرع'), 26], [LC.desc, T('Description and note', 'الوصف والملاحظة'), 40], [LC.qty, T('Quantity', 'الكمية'), 12], [LC.price, T('Unit price', 'سعر الوحدة'), 12], [LC.tot, T('Total', 'الإجمالي'), 15]] as Array<[number, string, number]>).forEach(([c, t, w]) => { ln.set(5, c, t, c >= LC.qty ? S.head : S.headL); ln.w(c, w); });
-  ML.forEach((x, i) => { ln.set(5, LC.m + i, x, S.head); ln.w(LC.m + i, 13); });
+  const ln = page(N.lines, T('Budget lines', 'سطور الميزانية'), base + ' · ' + T('Every line as entered. All other sheets read from here.', 'كل سطر كما أُدخل. وكل الصفحات الأخرى تقرأ من هنا.'), LC.y + nY - (nY ? 1 : 0), WARN);
+  ([[LC.no, '#', 6], [LC.dept, T('Department', 'الإدارة'), 22], [LC.stat, T('Status', 'الحالة'), 18], [LC.pl, T('Type', 'النوع'), 22], [LC.group, T('Group', 'المجموعة'), 22], [LC.item, T('Item', 'البند'), 38], [LC.city, T('City', 'المدينة'), 18], [LC.br, T('Branch', 'الفرع'), 26], [LC.pt, T('Sales point', 'نقطة البيع'), 12], [LC.desc, T('Description and note', 'الوصف والملاحظة'), 40], [LC.qty, T('Quantity', 'الكمية'), 12], [LC.price, T('Unit price', 'سعر الوحدة'), 12], [LC.tot, T('Total', 'الإجمالي'), 15]] as Array<[number, string, number]>).forEach(([c, t, w]) => { ln.set(5, c, t, c >= LC.qty ? S.head : S.headL); ln.w(c, w); });
+  ML.forEach((x, i) => { ln.set(5, LC.m + i, x, S.head); ln.w(LC.m + i, 13); }); for (let k = 0; k < nY; k++) { ln.set(5, LC.y + k, YR[k].y, { ...S.head, fill: deep }); ln.w(LC.y + k, 15); }
   rows.forEach((r, i) => {
     const y = L0 + i; ln.set(y, LC.no, i + 1, { ...S.num, color: mut, num: '0' });
-    ([[LC.dept, D(r.dept)], [LC.pl, P(r.pl)], [LC.group, L(r.group)], [LC.item, I(r.item)], [LC.city, C(r.region)], [LC.br, B(r)], [LC.desc, [r.desc, r.note].filter(Boolean).join(' — ')]] as Array<[number, string]>).forEach(([c, v]) => ln.set(y, c, v, S.lab));
+    ([[LC.dept, D(r.dept)], [LC.pl, P(r.pl)], [LC.group, L(r.group)], [LC.item, I(r.item)], [LC.city, C(r.region)], [LC.br, B(r)], [LC.pt, PT(r.point)], [LC.desc, [r.desc, r.note].filter(Boolean).join(' — ')]] as Array<[number, string]>).forEach(([c, v]) => ln.set(y, c, v, S.lab));
     ln.set(y, LC.stat, STAT[r.status] || r.status, { ...S.lab, color: statColor(r.status) }); ln.set(y, LC.qty, r.qty ? addUp(r.qty) : null, { ...S.num, num: MONEY2 }); ln.set(y, LC.price, r.price, { ...S.num, num: MONEY2 });
     ln.set(y, LC.tot, addUp(r.amounts), { ...S.num, b: true, fill: paper }, `SUM(${A(y, LC.m)}:${A(y, LC.m + n - 1)})`); r.amounts.forEach((v, m) => ln.set(y, LC.m + m, v, S.num));
+    for (let k = 0; k < nY; k++) ln.set(y, LC.y + k, addUp(r.amounts.slice(YR[k].a, YR[k].b + 1)), { ...S.num, b: true, fill: paper }, `SUM(${A(y, LC.m + YR[k].a)}:${A(y, LC.m + YR[k].b)})`);
   });
   ln.freeze = [6, LC.item + 1]; ln.titleRows = [6, 6]; if (rows.length) ln.filter = `${A(5, LC.no)}:${A(Ln, LC.m + n - 1)}`;
 
@@ -409,7 +553,9 @@ export function budgetWorkbook(o: ExportInput): Uint8Array {
     [T('Spending: cities add up to the lines', 'الإنفاق: مجموع المدن = السطور'), addUp(cSp.map((x) => x.s)), sumOf(N.data, 3, bC.first, bC.first + Math.max(1, cSp.length) - 1), kpi.spend, si(LC.tot, { not: 'revenue' })],
     [T('Revenue: cities add up to the lines', 'الإيرادات: مجموع المدن = السطور'), addUp(cSp.map((x) => x.r)), sumOf(N.data, 2, bC.first, bC.first + Math.max(1, cSp.length) - 1), kpi.revenue, si(LC.tot, { pl: P('revenue') })],
     [T('Explorer with "All" equals the lines (clear your choices first)', 'المستكشف مع «الكل» = السطور (ألغِ اختياراتك أولًا)'), kpi.spend, `${q(N.ex)}!${A(eR + plUsed.length, et.ct, true)}`, kpi.spend, si(LC.tot, { not: 'revenue' })],
-    [T('Months add up to line totals', 'مجموع الأشهر = إجمالي السطور'), addUp([kpi.revenue, kpi.spend]), `SUM(${q(N.lines)}!${range(L0, LC.m, Ln, LC.m + n - 1)})`, addUp([kpi.revenue, kpi.spend]), `SUM(${lr(LC.tot)})`]
+    [T('Months add up to line totals', 'مجموع الأشهر = إجمالي السطور'), addUp([kpi.revenue, kpi.spend]), `SUM(${q(N.lines)}!${range(L0, LC.m, Ln, LC.m + n - 1)})`, addUp([kpi.revenue, kpi.spend]), `SUM(${lr(LC.tot)})`],
+    ...(nY ? [[T('Years add up to line totals', 'مجموع السنوات = إجمالي السطور'), addUp([kpi.revenue, kpi.spend]), `SUM(${q(N.lines)}!${range(L0, LC.y, Ln, LC.y + nY - 1)})`, addUp([kpi.revenue, kpi.spend]), `SUM(${lr(LC.tot)})`] as [string, number, string, number, string]] : []),
+    ...tieOut
   ];
   checks.forEach(([t, a, fa, b, fb], i) => { const r = 6 + i, ok = Math.abs(a - b) < 0.005; ck.set(r, 1, t, S.lab); ck.set(r, 2, a, { ...S.num, num: MONEY2 }, fa); ck.set(r, 3, b, { ...S.num, num: MONEY2 }, fb); ck.set(r, 4, addUp([a, -b]), { ...S.num, num: MONEY2 }, `ROUND(${A(r, 2)}-${A(r, 3)},2)`); ck.set(r, 5, ok ? T('OK', 'مطابق') : T('CHECK', 'راجع'), { b: true, color: ok ? GOOD : BAD, h: 'center', bottom: rule }, `IF(ABS(${A(r, 4)})<0.005,${lit(T('OK', 'مطابق'))},${lit(T('CHECK', 'راجع'))})`); });
   void cum;
@@ -419,7 +565,7 @@ export function budgetWorkbook(o: ExportInput): Uint8Array {
   const about: Record<string, string> = {
     [N.dash]: T('Key figures and charts', 'الأرقام الرئيسية والرسوم'), [N.ex]: T('Pick a department, city, branch or type; figures and chart follow', 'اختر إدارة أو مدينة أو فرعًا أو نوعًا'), [N.pl]: T('Revenue to EBITDA, months and quarters', 'من الإيرادات إلى EBITDA، أشهر وأرباع'),
     [N.dept]: T('Revenue, spending and capex by department', 'الإيرادات والإنفاق حسب الإدارة'), [N.city]: T('By city, and city against department', 'حسب المدينة، والمدينة مقابل الإدارة'), [N.br]: T('By branch, and branch against department', 'حسب الفرع، والفرع مقابل الإدارة'), [N.brd]: T('Branch, department and item, month by month', 'الفرع والإدارة والبند شهريًا'),
-    [N.wk]: T('Week by week: type, department, city, branch', 'أسبوعيًا: النوع والإدارة والمدينة والفرع'), [N.item]: T('Every item against the guide', 'كل بند مقابل الإرشاد'), [N.ppl]: T('Positions, headcount and cost', 'الوظائف والأعداد والتكلفة'), [N.act]: T('Variances and explanations', 'الانحرافات والتفسيرات'),
+    [N.wk]: T('Week by week: type, department, city, branch', 'أسبوعيًا: النوع والإدارة والمدينة والفرع'), [N.yr]: T('Results, streams, cities and departments by year, with growth', 'النتائج والمصادر والمدن والإدارات سنويًا مع النمو'), [N.tg]: T('Every line of the business plan next to this budget', 'كل بند في خطة العمل بجانب هذه الميزانية'), [N.bpl]: T('Each branch: store and car sales, costs, profit, capex', 'كل فرع: مبيعات المتجر والسيارات والتكاليف والربح والرأسمالية'), [N.org]: T('From the CEO to each branch, its store and cars', 'من الرئيس التنفيذي إلى كل فرع ومتجره وسياراته'), [N.item]: T('Every item against the guide', 'كل بند مقابل الإرشاد'), [N.ppl]: T('Positions, headcount and cost', 'الوظائف والأعداد والتكلفة'), [N.act]: T('Variances and explanations', 'الانحرافات والتفسيرات'),
     [N.plan]: T('What each department wrote', 'ما كتبته كل إدارة'), [N.lines]: T('Every line as entered, with filters', 'كل سطر كما أُدخل مع التصفية'), [N.chk]: T('Proof that the sheets agree', 'إثبات تطابق الصفحات'), [N.data]: T('Figures behind the charts', 'أرقام الرسوم')
   };
   let k = contentsAt; cov.merge(k, 1, k, 6, S.sec); cov.set(k, 1, T('Contents', 'المحتويات'), S.sec); k++;
