@@ -153,15 +153,19 @@ function Cylinders({ cycleId, departments }: { cycleId: string; departments: any
   const { lang, txt } = useI18n();
   const T = (en: string, ar: string) => (lang === 'ar' ? ar : en);
   const tot = (k: 'revenue' | 'costs' | 'capex') => departments.reduce((t, d) => t + (d.totals ? d.totals[k] || 0 : 0), 0);
+  // a round of several years: the headline is all of them together, so each year stands under it
+  const yrs: string[] = [...new Set(departments.flatMap((d) => (d.years || []).map((y: any) => y.year)))].sort() as string[];
+  const perYear = (k: 'revenue' | 'costs' | 'capex') => yrs.length > 1 && <span className="s kpi-yrs">{yrs.map((y) => <span key={y}><i>{y}</i><b className="num">{m(departments.reduce((t, d) => t + ((d.years || []).find((x: any) => x.year === y)?.[k] || 0), 0))}</b></span>)}</span>;
+  const allYears = yrs.length > 1 ? T(`, ${yrs.length} years together`, `، ${yrs.length} سنوات معًا`) : '';
   const approved = departments.filter((d) => d.status === 'approved').length, waiting = departments.filter((d) => d.status === 'submitted').length;
   const stage = (d: any) => d.status === 'approved' ? T('Approved', 'معتمدة') : d.status === 'submitted' ? T('Waiting for you', 'بانتظارك') : d.status === 'returned' ? T('Returned', 'أعيدت') : !d.readiness ? T('Not started', 'لم تبدأ') : d.readiness.lines ? T('Budgeting', 'يعدّ الميزانية') : d.readiness.vision || d.readiness.objectives ? T('Planning', 'يخطط') : T('Studying', 'يدرس');
   const done = departments.filter((d) => d.status === 'approved').length;
   return (
     <div className="cyl-wrap">
       <div className="an-kpis sm round-kpis">
-        <div className="an-kpi sm t-rec"><span className="l">{T('Revenue in the budgets', 'الإيرادات في الميزانيات')}</span><span className="v num"><CountUp value={tot('revenue')} format={m} /></span></div>
-        <div className="an-kpi sm t-pay"><span className="l">{T('Costs', 'التكاليف')}</span><span className="v num"><CountUp value={tot('costs')} format={m} /></span></div>
-        <div className="an-kpi sm t-brand"><span className="l">{T('Capex', 'الرأسمالية')}</span><span className="v num"><CountUp value={tot('capex')} format={m} /></span></div>
+        <div className="an-kpi sm t-rec"><span className="l">{T('Revenue in the budgets', 'الإيرادات في الميزانيات')}{allYears}</span><span className="v num"><CountUp value={tot('revenue')} format={m} /></span>{perYear('revenue')}</div>
+        <div className="an-kpi sm t-pay"><span className="l">{T('Costs', 'التكاليف')}</span><span className="v num"><CountUp value={tot('costs')} format={m} /></span>{perYear('costs')}</div>
+        <div className="an-kpi sm t-brand"><span className="l">{T('Capex', 'الرأسمالية')}</span><span className="v num"><CountUp value={tot('capex')} format={m} /></span>{perYear('capex')}</div>
         <div className="an-kpi sm t-brand"><span className="l">{T('Approved', 'المعتمد')}</span><span className="v num"><CountUp value={departments.length ? (approved / departments.length) * 100 : 0} format={(x) => Math.round(x) + '%'} /></span><span className="s">{waiting ? T(`${waiting} waiting for you`, `${waiting} بانتظارك`) : T('none waiting', 'لا شيء بانتظارك')}</span></div>
       </div>
       <p className="sub cyl-note">{T(`${done} of ${departments.length} departments approved`, `${done} من ${departments.length} إدارات معتمدة`)}</p>

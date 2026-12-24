@@ -4,9 +4,9 @@
  */
 import type { Item, Kind, Pack, Txt } from './catalog';
 import type { Line, SubmissionBody } from './index';
-import type { BranchOps } from './structure';
+import type { BranchOps, SalesUnit } from './structure';
 
-export interface Branch { id: string; name: Txt; area?: Txt; ops?: BranchOps; planned?: boolean }
+export interface Branch { id: string; name: Txt; area?: Txt; ops?: BranchOps; units?: SalesUnit[]; costCentre?: string; planned?: boolean }
 export interface CityDef { id: string; name: Txt; branches?: Branch[] }
 
 /** The P&L line a budget line belongs to: end of service is non-cash but counts in EBITDA, depreciation does not. */

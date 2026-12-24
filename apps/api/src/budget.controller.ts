@@ -40,6 +40,15 @@ function cleanGuidance(pack: Pack, b: any): Omit<Guidance, 'updatedAt'> {
 }
 
 /** Totals of one submission by kind, for status boards and the audit trail. */
+/** The same totals year by year, so a three-year round is never read as one year. */
+function yearTotals(pack: Pack, body: SubmissionBody, keys: string[]) {
+  const years = [...new Set(keys.map((k) => k.slice(0, 4)))].map((year) => ({ year, revenue: 0, costs: 0, capex: 0 }));
+  for (const l of body.lines) {
+    const k = itemOf(pack, l.item)?.kind; if (!k) continue;
+    l.amounts.forEach((v, i) => { const y = years.find((x) => x.year === keys[i]?.slice(0, 4)); if (y) y[k === 'revenue' ? 'revenue' : k === 'capex' ? 'capex' : 'costs'] += v; });
+  }
+  return years.map((y) => ({ year: y.year, revenue: Math.round(y.revenue), costs: Math.round(y.costs), capex: Math.round(y.capex) }));
+}
 function totals(pack: Pack, body: SubmissionBody) {
   const t = { revenue: 0, costs: 0, capex: 0, lines: body.lines.length, headcount: body.positions.reduce((n, p) => n + p.headcount, 0) };
   for (const l of body.lines) {
@@ -114,7 +123,7 @@ export class BudgetController {
         ok: true, you: { role: ctx.role, department: ctx.department ?? null },
         pack: { id: s.pack.id, name: s.pack.name, departments, allDepartments: s.pack.departments.map((d) => ({ id: d.id, name: d.name })), items },
         // a department head needs the list of branches, not how each one is staffed
-        regions: ctx.role === 'contributor' ? s.regions.map((r) => ({ ...r, ...(r.branches ? { branches: r.branches.map(({ ops: _ops, ...b }) => b) } : {}) })) : s.regions,
+        regions: ctx.role === 'contributor' ? s.regions.map((r) => ({ ...r, ...(r.branches ? { branches: r.branches.map(({ ops: _ops, units: _units, costCentre: _centre, ...b }) => b) } : {}) })) : s.regions,
         params: s.params, settingsVersion: s.version, structure: ctx.role === 'contributor' ? null : s.structure,
         // history is guidance only: each department sees its own items; approved department figures replace it
         guidance: s.guidance ? { ...s.guidance, items: Object.fromEntries(Object.entries(s.guidance.items).filter(([k]) => items.some((i) => i.id === k))) } : null,
@@ -275,7 +284,7 @@ export class BudgetController {
         return {
           department: d.id, name: d.name, status: last?.status ?? 'not_started', revision: last?.revision ?? 0, version: last?.version ?? 0,
           updatedAt: last?.updatedAt ?? null, submittedAt: last?.submittedAt ?? null, reviewComment: last?.reviewComment ?? null,
-          approvedRevision: approved?.revision ?? null, totals: last ? totals(s.pack, last.body as unknown as SubmissionBody) : null,
+          approvedRevision: approved?.revision ?? null, totals: last ? totals(s.pack, last.body as unknown as SubmissionBody) : null, years: last ? yearTotals(s.pack, last.body as unknown as SubmissionBody, monthKeys(c.startMonth, c.months)) : null,
           readiness: last ? readiness(last.body as unknown as SubmissionBody) : null
         };
       });

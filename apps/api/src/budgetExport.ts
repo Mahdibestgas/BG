@@ -378,7 +378,13 @@ export function budgetWorkbook(o: ExportInput): Uint8Array {
         for (const b of g.branches) { s.set(r, 1, L(b.name), { ...S.lab, indent: 3 }); s.outline.set(r, 1); keys.forEach((k, i) => s.set(r, 2 + i, b.ops?.[k] ?? null, S.num)); s.set(r, 13, b.planned ? T('Planned', 'مخطط') : T('Open', 'مفتوح'), { ...S.lab, color: b.planned ? WARN : GOOD }); r++; }
         s.set(top, 1, L(g.city) + (L(g.area) !== L(g.city) ? ' · ' + L(g.area) : '') + ` (${g.branches.length})`, S.labB); keys.forEach((k, i) => s.set(top, 2 + i, sumO[k], S.numB, `SUM(${A(top + 1, 2 + i)}:${A(r - 1, 2 + i)})`)); s.set(top, 13, null, S.numB);
       }
-      const all = addOps(areas.flatMap((g) => g.branches.map((b) => b.ops))); s.set(r, 1, T('All branches', 'كل الفروع'), S.keyL); keys.forEach((k, i) => s.set(r, 2 + i, all[k], S.key, subs.map((x) => A(x, 2 + i)).join('+'))); s.set(r, 13, null, S.key);
+      const all = addOps(areas.flatMap((g) => g.branches.map((b) => b.ops))); s.set(r, 1, T('All branches', 'كل الفروع'), S.keyL); keys.forEach((k, i) => s.set(r, 2 + i, all[k], S.key, subs.map((x) => A(x, 2 + i)).join('+'))); s.set(r, 13, null, S.key); r += 2;
+      // every store, car and machine, with the cost centre it is booked to
+      const units = o.regions.flatMap((g) => (g.branches || []).flatMap((b) => (b.units || []).map((u) => ({ g, b, u }))));
+      if (units.length) {
+        [T('Sales point in the sales system', 'نقطة البيع في نظام المبيعات'), T('Type', 'النوع'), T('Plate', 'اللوحة'), T('ID', 'الرقم'), T('City', 'المدينة'), T('Branch', 'الفرع'), T('Cost centre', 'مركز التكلفة')].forEach((x, i) => s.set(r, 1 + i, x, i ? S.head : S.headL)); s.ht(r, 30); r++;
+        for (const { g, b, u } of units) { [u.name, u.kind === 'store' ? T('Store', 'متجر') : u.kind === 'car' ? T('Car', 'سيارة') : T('Machine', 'مكينة'), u.plate || null, u.pos || null, L(g.name), L(b.name), b.costCentre || null].forEach((x, i) => s.set(r, 1 + i, x, S.lab)); r++; }
+      }
     }
     s.w(1, 50); for (let c = 2; c <= 13; c++) s.w(c, 13); s.freeze = [4, 2];
   }

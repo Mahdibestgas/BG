@@ -214,7 +214,7 @@ const firstFile = () => {
     kind: 'khitta-budget', source: 'Test plan', startMonth: '2027-01', months: 36,
     targets: { source: 'Test plan', scenario: '', note: '', years: ['2027', '2028', '2029'], lines: [
       { id: 'sales', name: { en: 'Sales', ar: 'المبيعات' }, kind: 'revenue', items: ['sa_branch_cash', 'sa_vending'], amounts: [3600, 3600, 3600] }, { id: 'people', name: { en: 'People', ar: 'الموظفون' }, kind: 'opex', items: ['hr_outsourced'], amounts: [1200, 1200, 1200] }] },
-    regions: [{ id: 'riyadh', name: { en: 'Riyadh', ar: 'الرياض' }, branches: [{ id: 'north', name: { en: 'North', ar: 'الشمال' }, area: { en: 'North Riyadh', ar: 'شمال الرياض' }, ops: { stores: 1, cars: 3, own: 2, outsourced: 1, secret: 9 } }, { id: 'next', name: { en: 'Next', ar: 'القادم' }, planned: true }] },
+    regions: [{ id: 'riyadh', name: { en: 'Riyadh', ar: 'الرياض' }, branches: [{ id: 'north', name: { en: 'North', ar: 'الشمال' }, area: { en: 'North Riyadh', ar: 'شمال الرياض' }, ops: { stores: 1, cars: 3, own: 2, outsourced: 1, secret: 9 }, units: [{ kind: 'store', name: 'North store', pos: '7', secret: 1 }, { kind: 'car', name: 'North car', plate: 'ABC 1' }], costCentre: 'North centre' }, { id: 'next', name: { en: 'Next', ar: 'القادم' }, planned: true }] },
       { id: 'hail', name: { en: 'Hail', ar: 'حائل' }, branches: [{ id: 'hail1', name: { en: 'Hail', ar: 'حائل' } }] }],
     structure: { source: 'payroll', note: '', nodes: [{ id: 'ceo', parent: '', title: { en: 'CEO', ar: 'الرئيس' }, own: 1, outsourced: 0 }, { id: 'ops', parent: 'ceo', title: { en: 'Operations', ar: 'التشغيل' }, own: 1, outsourced: 1 }] },
     departments: {
@@ -240,6 +240,7 @@ test('a first budget adds its branches to the company, keeps what is there, and 
   const f = go(36);
   assert.deepEqual(f.regions.map((r) => [r.id, (r.branches || []).map((b) => b.id)]), [['c1', ['b9', 'b8', 'next']], ['hq', []], ['hail', ['hail1']]], 'same names keep their own ids, nothing is removed');
   assert.deepEqual(f.regions[0].branches![0].ops, { stores: 1, cars: 3, own: 2, outsourced: 1 }, 'only known facts are kept');
+  assert.deepEqual([f.regions[0].branches![0].units, f.regions[0].branches![0].costCentre], [[{ kind: 'store', name: 'North store', pos: '7' }, { kind: 'car', name: 'North car', plate: 'ABC 1' }], 'North centre']);
   assert.deepEqual([f.departments.sales.lines[0].region, f.departments.sales.lines[0].branch, f.departments.hr.positions[0].branch], ['c1', 'b9', 'b9']);
   const keys = monthKeys('2027-01', 36), t = compareTargets(f.targets, keys, consolidate(KSA_LPG, keys, Object.entries(f.departments).map(([dept, body]) => ({ dept, body }))).byItem);
   assert.deepEqual(t.rows.map((r) => r.years.map((y) => y.budget)), [[3600, 3600, 3600], [1200, 1200, 1200]]);

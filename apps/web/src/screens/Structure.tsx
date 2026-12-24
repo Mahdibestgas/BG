@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { addOps, addUp, areasOf, branchPl, type BranchOps, type BranchPl, type BudgetFilter, type DrillMeasure, type ExploreRow, type OrgNode, type Structure as Org } from '@cf13/budget';
+import { addOps, addUp, areasOf, branchPl, type BranchOps, type BranchPl, type BudgetFilter, type DrillMeasure, type ExploreRow, type OrgNode, type SalesUnit, type Structure as Org } from '@cf13/budget';
 import { api, ApiError } from '../api';
 import { useSession } from '../App';
 import { m } from '../format';
@@ -20,6 +20,21 @@ function Points({ ops, label }: { ops?: BranchOps; label: string }) {
       {ops?.stores ? <svg className="shop" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6.5 3.2 3h9.6L14 6.5M3 7v6h10V7M6.5 13V9.5h3V13" /></svg> : null}
       {Array.from({ length: Math.min(cars, 16) }, (_, i) => <svg key={i} className="car" viewBox="0 0 16 10" aria-hidden="true"><path d="M1 7.5V2h8v5.5M9 4h3.2L15 6v1.5h-1M4 7.5h6" /><circle cx="3.6" cy="8" r="1.3" /><circle cx="12" cy="8" r="1.3" /></svg>)}
     </span>
+  );
+}
+
+/** The branch opened up: its cost centre, then the store and every car, as they are set up in Odoo. */
+function Units({ units, centre, branch }: { units: SalesUnit[]; centre?: string; branch: string }) {
+  const { lang } = useI18n(), T = (en: string, ar: string) => (lang === 'ar' ? ar : en);
+  const KIND = { store: T('Store', 'متجر'), car: T('Car', 'سيارة'), machine: T('Machine', 'مكينة') };
+  return (
+    <div className="st-units">
+      <div className="st-uh"><b>{T('Sales points in Odoo', 'نقاط البيع في أودو')}</b><span className="sub">{centre ? <>{T('Cost centre: ', 'مركز التكلفة: ')}<bdi>{centre}</bdi></> : T('No cost centre in Odoo yet', 'لا يوجد مركز تكلفة في أودو بعد')}</span></div>
+      <ul aria-label={branch}>{units.map((u, i) => <li key={i} className={u.kind}>
+        <svg viewBox="0 0 16 16" aria-hidden="true">{u.kind === 'car' ? <><path d="M1 11V5h8v6M9 7h3.2L15 9.2V11h-1M4.5 11h6" /><circle cx="3.6" cy="11.5" r="1.4" /><circle cx="12" cy="11.5" r="1.4" /></> : u.kind === 'store' ? <path d="M2 6.5 3.2 3h9.6L14 6.5M3 7v6h10V7M6.5 13V9.5h3V13" /> : <path d="M4 2h8v12H4zM6 5h4M6 8h4M7 11h2" />}</svg>
+        <span><b>{u.plate ? <bdi>{u.plate}</bdi> : KIND[u.kind]}</b><small><bdi>{u.name}</bdi></small></span>{u.pos && <small className="num">{T('ID ', 'رقم ')}{u.pos}</small>}
+      </li>)}</ul>
+    </div>
   );
 }
 
@@ -112,6 +127,7 @@ export function StructureScreen() {
                       {b.ops && <dl>
                         {([[T('Branch managers', 'مديرو الفرع'), b.ops.managers], [T('Drivers', 'السائقون'), b.ops.drivers], [T('Store workers', 'عمال المتجر'), b.ops.workers], [T('On our sponsorship', 'على كفالتنا'), b.ops.own], [T('Outsourced', 'عمالة خارجية'), b.ops.outsourced], [T('Store POS devices', 'أجهزة المتجر'), b.ops.storePos], [T('Car POS devices', 'أجهزة السيارات'), b.ops.carPos], [T('Cylinders a day', 'أسطوانات يوميًا'), b.ops.unitsDay], [T('of them by car', 'منها بالسيارات'), b.ops.carUnitsDay]] as Array<[string, number | undefined]>).map(([l, x]) => <div key={l}><dt>{l}</dt><dd className="num">{x ? Math.round(x).toLocaleString('en-US') : '–'}</dd></div>)}
                       </dl>}
+                      {b.units && <Units units={b.units} centre={b.costCentre} branch={txt(b.name)} />}
                     </div>}
                   </div>
                 );

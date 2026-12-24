@@ -12,7 +12,7 @@ import type { CityDef } from './explore';
 export * from './explore';
 export * from './drill';
 export * from './targets';
-import { cleanOps } from './structure';
+import { cleanUnits, cleanOps } from './structure';
 export * from './structure';
 export * from './first';
 
@@ -281,10 +281,10 @@ export function cleanRegions(v: unknown): CityDef[] {
       const bid = typeof b?.id === 'string' && /^[a-z0-9_-]{1,40}$/.test(b.id) && b.id !== '-' ? b.id : '';
       if (!bid || branchIds.has(bid)) throw new BudgetError('invalid_id:' + at);
       branchIds.add(bid);
-      const area = b?.area && typeof b.area === 'object' ? { en: text(b.area.en, at + '.area', 60), ar: text(b.area.ar, at + '.area', 60) } : null, ops = cleanOps(b?.ops);
+      const area = b?.area && typeof b.area === 'object' ? { en: text(b.area.en, at + '.area', 60), ar: text(b.area.ar, at + '.area', 60) } : null, ops = cleanOps(b?.ops), units = cleanUnits(b?.units), costCentre = typeof b?.costCentre === 'string' ? b.costCentre.trim().slice(0, 90) : '';
       return {
         id: bid, name: { en: text(b?.name?.en, at + '.en', 80, true), ar: text(b?.name?.ar, at + '.ar', 80, true) },
-        ...(area?.en ? { area: { en: area.en, ar: area.ar || area.en } } : {}), ...(ops ? { ops } : {}), ...(b?.planned === true ? { planned: true } : {})
+        ...(area?.en ? { area: { en: area.en, ar: area.ar || area.en } } : {}), ...(ops ? { ops } : {}), ...(units ? { units } : {}), ...(costCentre ? { costCentre } : {}), ...(b?.planned === true ? { planned: true } : {})
       };
     });
     return { id, name: { en: text(r?.name?.en, 'regions.' + i + '.en', 60, true), ar: text(r?.name?.ar, 'regions.' + i + '.ar', 60, true) }, ...(branches.length ? { branches } : {}) };

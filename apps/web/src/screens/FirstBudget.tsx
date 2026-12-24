@@ -50,7 +50,7 @@ export function FirstBudgetLoader({ cycle, departments, onDone }: { cycle: { id:
           <tbody>{p.plan.map((x) => <tr key={x.department}><td>{name(x.department)}</td><td className="n num">{x.lines}</td><td className="n num">{x.positions || '–'}</td><td>
             {x.action === 'fill' ? T('Filled as a draft', 'تُعبّأ كمسودة') : x.action === 'locked' ? <span className="warn-t">{T('Left alone: submitted or approved', 'تُترك: مُسلّمة أو معتمدة')}</span>
               : <label className="st-rep"><input type="checkbox" checked={rep.includes(x.department)} disabled={busy} onChange={(e) => look(file, e.target.checked ? [...rep, x.department] : rep.filter((y) => y !== x.department))} /> {T(`Replace the ${x.nowLines} lines already entered`, `استبدال ${x.nowLines} سطرًا مُدخلًا`)}</label>}</td></tr>)}</tbody></table></div>
-        <div className="actions"><button type="button" className="btn" disabled={busy || !will} onClick={load}>{busy ? T('Loading…', 'جارٍ التحميل…') : T(`Load into ${will} departments`, `تحميل إلى ${will} إدارات`)}</button><button type="button" className="link" onClick={() => { setP(null); setFile(null); setMsg(''); }}>{T('Cancel', 'إلغاء')}</button></div>
+        <div className="actions"><button type="button" className="btn" disabled={busy} onClick={load}>{busy ? T('Loading…', 'جارٍ التحميل…') : !will ? T('Update branches and structure only', 'تحديث الفروع والهيكل فقط') : T(`Load into ${will} departments`, `تحميل إلى ${will} إدارات`)}</button><button type="button" className="link" onClick={() => { setP(null); setFile(null); setMsg(''); }}>{T('Cancel', 'إلغاء')}</button></div>
       </>}
     </section>
   );

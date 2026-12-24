@@ -30,6 +30,18 @@ export function cleanOps(v: unknown): BranchOps | undefined {
   return Object.keys(out).length ? out : undefined;
 }
 
+/** One place that sells: the store, a car or a machine, named as in the sales system. */
+export interface SalesUnit { kind: 'store' | 'car' | 'machine'; name: string; plate?: string; pos?: string }
+export function cleanUnits(v: unknown): SalesUnit[] | undefined {
+  if (!Array.isArray(v) || !v.length) return undefined;
+  if (v.length > 80) throw new BudgetError('too_many:units');
+  return v.map((u: any) => {
+    const name = text(u?.name, 90), plate = text(u?.plate, 20), pos = text(u?.pos, 20);
+    if (!name || !['store', 'car', 'machine'].includes(u?.kind)) throw new BudgetError('required:units');
+    return { kind: u.kind, name, ...(plate ? { plate } : {}), ...(pos ? { pos } : {}) };
+  });
+}
+
 export function cleanStructure(v: any): Structure {
   if (!v || !Array.isArray(v.nodes) || !v.nodes.length || v.nodes.length > 200) throw new BudgetError('required:structure');
   const ids = new Set<string>();

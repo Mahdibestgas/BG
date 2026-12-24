@@ -25,7 +25,7 @@ export function mergeRegions(mine: CityDef[], file: CityDef[]): { regions: CityD
       if (!have) {
         if (regions.some((x) => x !== r && x.branches?.some((y) => y.id === b.id))) throw new BudgetError('invalid_id:branches');
         list.push((have = { ...b }));
-      } else { if (b.area) have.area = b.area; if (b.ops) have.ops = b.ops; if (b.planned) have.planned = true; else delete have.planned; }
+      } else { if (b.area) have.area = b.area; if (b.ops) have.ops = b.ops; if (b.units) have.units = b.units; if (b.costCentre) have.costCentre = b.costCentre; if (b.planned) have.planned = true; else delete have.planned; }
       branch[b.id] = have.id;
     }
   }
