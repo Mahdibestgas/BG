@@ -1,5 +1,5 @@
 import { SchemeSwitch } from './SchemeSwitch';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { api } from '../api';
 import { useSession } from '../App';
@@ -22,6 +22,12 @@ export function Shell({ children }: { children: ReactNode }) {
   const name = lang === 'ar' && s.tenant.nameAr ? s.tenant.nameAr : s.tenant.name;
   const L = (en: string, ar: string) => (lang === 'ar' ? ar : en);
   const fin = s.me.role === 'owner' || s.me.role === 'finance';
+  // on a phone the menu is one sliding row: bring the open page to its middle, so its name is never cut
+  const nav = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const fit = () => { const n = nav.current, a = n?.querySelector('a.active'); if (!n || !a || n.scrollWidth <= n.clientWidth) return; const b = n.getBoundingClientRect(), r = a.getBoundingClientRect(); n.scrollBy({ left: r.left + r.width / 2 - (b.left + b.width / 2) }); };
+    fit(); void document.fonts?.ready.then(fit); window.addEventListener('resize', fit); return () => window.removeEventListener('resize', fit);
+  }, [where, lang]);
   // my open tasks, beside the menu entry: read when the page opens, comes back into view, or a task changes
   const [todo, setTodo] = useState<{ open: number; overdue: number }>({ open: 0, overdue: 0 }), role = s.me.role, company = s.me.tenantId;
   useEffect(() => {
@@ -65,7 +71,7 @@ export function Shell({ children }: { children: ReactNode }) {
             </div>
           </div>
         )}
-        <nav className="nav" aria-label={t('product')}>
+        <nav className="nav" ref={nav} aria-label={t('product')}>
           {groups.map((g, i) => <div className="nav-g" key={i}>{g.h && <div className="nav-h">{g.h}</div>}{g.links.map(([to, k, label]) => <NavLink key={to} to={to} end={to === '/' || to === '/budget'}><Icon k={k} />{label}{to === '/tasks' && todo.open > 0 && <span className={'nb' + (todo.overdue ? ' late' : '')} aria-label={L(`${todo.open} open`, `${todo.open} مفتوحة`)}>{todo.open}</span>}</NavLink>)}</div>)}
         </nav>
         <div className="side-foot">

@@ -87,6 +87,7 @@ export function StructureScreen() {
           </div></div>
         <p className="sub st-key"><i className="k-store" />{T('Store sales', 'مبيعات المتجر')}<i className="k-cars" />{T('Car sales', 'مبيعات السيارات')}<i className="k-other" />{T('Other sales', 'مبيعات أخرى')}<span>{T('Select a branch to see its costs. Head office costs are not shared out.', 'اختر فرعًا لترى تكاليفه. تكاليف المركز الرئيسي غير موزعة.')}</span></p>
         {!shown.length && <p className="empty">{T('No branch matches.', 'لا يوجد فرع مطابق.')}</p>}
+        {shown.length > 0 && <div className="st-hd sub" aria-hidden="true"><span>{T('Sales', 'المبيعات')}</span><span>{T('Branch profit', 'ربح الفرع')}</span></div>}
         {shown.map((a) => {
           const t = a.branches.reduce((x, b) => { const v = of(a.region, b.id); return { r: addUp([x.r, v.revenue]), p: addUp([x.p, v.contribution]) }; }, { r: 0, p: 0 }), o = addOps(a.branches.map((b) => b.ops));
           return (
@@ -106,7 +107,7 @@ export function StructureScreen() {
                     {on && <div className="st-in">
                       <dl>
                         {([[T('Store sales', 'مبيعات المتجر'), v.store, null], [T('Car sales', 'مبيعات السيارات'), v.cars, null], [T('Other sales', 'مبيعات أخرى'), other, null], [T('All sales', 'كل المبيعات'), v.revenue, 'revenue'], [T('Cost of sales', 'تكلفة المبيعات'), v.cogs, 'cogs'], [T('People', 'الموظفون'), v.people, null], [T('Rent and other running costs', 'الإيجار ومصاريف التشغيل'), addUp([v.opex, -v.people]), null], [T('All running costs', 'كل مصاريف التشغيل'), v.opex, 'opex'], [T('Branch profit', 'ربح الفرع'), v.contribution, 'ebitda'], [T('Capital spending', 'النفقات الرأسمالية'), v.capex, 'capex']] as Array<[string, number, DrillMeasure | null]>)
-                          .map(([l, x, how]) => <div key={l} className={how ? 'sum' : ''}><dt>{l}</dt><dd className="num">{how && x ? <Num on={() => see(txt(b.name) + ' · ' + l, how, x, f)}>{m(x)}</Num> : m(x)}</dd></div>)}
+                          .map(([l, x, how]) => <div key={l} className={how ? 'st-tt' : ''}><dt>{l}</dt><dd className="num">{how && x ? <Num on={() => see(txt(b.name) + ' · ' + l, how, x, f)}>{m(x)}</Num> : m(x)}</dd></div>)}
                       </dl>
                       {b.ops && <dl>
                         {([[T('Branch managers', 'مديرو الفرع'), b.ops.managers], [T('Drivers', 'السائقون'), b.ops.drivers], [T('Store workers', 'عمال المتجر'), b.ops.workers], [T('On our sponsorship', 'على كفالتنا'), b.ops.own], [T('Outsourced', 'عمالة خارجية'), b.ops.outsourced], [T('Store POS devices', 'أجهزة المتجر'), b.ops.storePos], [T('Car POS devices', 'أجهزة السيارات'), b.ops.carPos], [T('Cylinders a day', 'أسطوانات يوميًا'), b.ops.unitsDay], [T('of them by car', 'منها بالسيارات'), b.ops.carUnitsDay]] as Array<[string, number | undefined]>).map(([l, x]) => <div key={l}><dt>{l}</dt><dd className="num">{x ? Math.round(x).toLocaleString('en-US') : '–'}</dd></div>)}
